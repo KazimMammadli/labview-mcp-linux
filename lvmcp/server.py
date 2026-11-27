@@ -296,6 +296,24 @@ def create(vi_path: str, type: str, location: str, label: str, what: str = "cons
     return f"created {what} {label}: {type}"
 
 
+PROPS = Path(__file__).resolve().parents[1] / "vendor" / "Props.vi"  # property writes the Gateway lacks
+
+
+def move(target: str, x: int, y: int) -> str:
+    """Move an existing object, e.g. `a.vi%Control|Weather` (front panel) or `a.vi%GObject|L1` (diagram), to x,y and
+    save the VI. Runs vendor/Props.vi in LabVIEW (a few seconds)."""
+    base, _ = _split(target)
+    safety.check_path(base, ALLOWED)
+    _guard(target)
+    for name, value in (("target", target), ("x", str(x)), ("y", str(y))):
+        set_value(f"{PROPS}%Control|{name}", value)
+    run(str(PROPS), 1.0)
+    err = get_value(f"{PROPS}%Control|result").removesuffix(" (string)").strip()
+    if err:
+        raise RuntimeError(err)
+    return f"moved {target.rpartition('|')[2]} to {x},{y}"
+
+
 def find(query: str, limit: int = 30) -> str:
     """Search everything LabVIEW offers: palette objects (functions, structures, controls; placed by name) and the
     ~15k library VIs in vi.lib/instr.lib plus examples. Returns `name | kind | how to use`."""
@@ -391,7 +409,7 @@ def raw(verb: str, vi_path: str = "", arg1: str = "", arg2: str = "", arg3: str 
 TOOLS = {ping: "ping", new_vi: "newvi", place: "place", wire: "wire", set_value: "setval",
          get_value: "getval", delete: "delete", analyze: "analyze", wires: "wires",
          errors: "errors", loop: "loop", cleanup: "BD", open: None, run: None, close: None, save_defaults: None,
-         start_bridge: None, create: None, find: None, terms: "getNode", connector: "connector", case: "case", guide: None,
+         start_bridge: None, move: None, create: None, find: None, terms: "getNode", connector: "connector", case: "case", guide: None,
          batch: None, raw: None}
 
 mcp = MCPServer("lv-mcp", instructions=(

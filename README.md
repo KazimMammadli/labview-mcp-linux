@@ -47,6 +47,7 @@ python3 -m venv .venv && .venv/bin/pip install "mcp>=2.3" python-xlib pytest
 | `start_bridge()` | - | start LabVIEW with Bridge.vi and run it (or just run it if it is open); no-op when it already listens |
 | `close(vi_path)` | - | abort and close a VI open in LabVIEW (needed before `new_vi` reuses its name) |
 | `create(vi_path, type, location, label, what)` | place | constants, controls or indicators of any type incl. arrays and clusters (`DBL[]`, `cluster(DBL, string)`) |
+| `move(target, x, y)` | Props.vi | move an existing object and save the VI (vendor/Props.vi: ReferenceResolver + Position property + Save Instrument) |
 | `find(query)` | - | search everything LabVIEW offers: ~1,170 palette objects (marked if they cannot be placed) and ~19k library/example VIs |
 | `terms(vi_path, label)` | getNode | a node's terminals (index, name, direction, wire state), or a VI file's connector pane |
 | `connector(vi_path, label, cell)` | connector | put a control/indicator on a connector-pane cell, so the VI can be called as a subVI |
@@ -95,8 +96,7 @@ that it has no broken wires and no errors.
 - A wire that crosses a loop border creates an auto-indexed tunnel; set it Regular with `loop(target, "tunnel:0", "0")`.
 - `open`/`run`/`close` send key events to LabVIEW windows (X11/XWayland, no screenshots): it needs a desktop session and the
   stock LabVIEW file dialog.
-- Not possible through the Gateway: moving or resizing existing objects, chart scales, legends, colors. Set positions
-  and sizes when placing.
+- Moving works through vendor/Props.vi (`move`); resizing, chart scales, legends and colors are not scriptable yet.
 
 `lvmcp/guide.md` (served by the `guide` tool, and summarized in the server instructions) holds what an AI client needs
 to build VIs without trial and error.

@@ -425,3 +425,18 @@ def test_decode_never_raises():
 def test_raw_write_verb_any_case(calls):
     with pytest.raises(PermissionError):
         server.raw("Place", "/etc/a.vi", "Add", "1,1")
+
+
+def test_move_runs_props_vi(calls, monkeypatch, tmp_path):
+    rec = []
+    monkeypatch.setattr(server, "set_value", lambda t, v, fmt="dec": rec.append((t.split("|")[-1], v)) or "ok")
+    monkeypatch.setattr(server, "run", lambda p, seconds=1.0: rec.append(("run", seconds)) or "ran")
+    monkeypatch.setattr(server, "get_value", lambda t: " (string)")
+    vi = str(tmp_path / "a.vi")
+    server.move(vi + "%Control|K", 300, 200)
+    assert rec == [("target", vi + "%Control|K"), ("x", "300"), ("y", "200"), ("run", 1.0)]
+    monkeypatch.setattr(server, "get_value", lambda t: "Error 1055 ... (string)")
+    with pytest.raises(RuntimeError, match="1055"):
+        server.move(vi + "%Control|K", 1, 1)
+    with pytest.raises(PermissionError):
+        server.move("/etc/a.vi%Control|K", 1, 1)

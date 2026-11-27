@@ -87,8 +87,9 @@ Always confirm with `terms`. Outputs usually come first:
   `Bundle` with matching element types.
 
 ## Front panel
-- Not scriptable here: moving/resizing existing objects, chart scales, legends, colors. Choose positions and sizes at
-  `place` time; LabVIEW keeps them.
+- `move("vi%Control|Weather", x, y)` moves an existing front-panel object (`%GObject|<label>` for diagram objects)
+  and saves the VI (runs vendor/Props.vi, a few seconds).
+- Not scriptable yet: resizing, chart scales, legends, colors. Choose sizes at `place` time.
 
 ## Errors
 - 1054: unknown style/class for place. 1055: wrong terminal index or resolver target. 1057: wrong class in resolver.
