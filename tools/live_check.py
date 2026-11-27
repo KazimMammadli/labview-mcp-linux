@@ -97,6 +97,26 @@ def main():
     check("string case frames", all(c in frames for c in ("red", "green", "blue")), frames.replace("\n", " | ")[:160])
     check("string case compiles", "Errors list = ''" in s.errors(cs))
 
+    # helper VIs: move, chart scale, legend, defaults
+    ch = str(DIR / "chart.vi")
+    s.close(ch)
+    s.batch([
+        {"tool": "new_vi", "args": {"path": ch}},
+        {"tool": "place", "args": {"vi_path": ch, "type": "Waveform Chart (modern)", "location": "20,20,300,160", "label": "C"}},
+        {"tool": "place", "args": {"vi_path": ch, "type": "Numeric Control (modern)", "location": "360,20,80,30", "label": "N"}},
+    ])
+    s.move(ch + "%Control|N", 360, 120)
+    check("move", "POS: 360,120" in next(l for l in s.analyze(ch, "FP").splitlines() if "[N]" in l))
+    check("chart_scale + legend", s.chart_scale(ch + "%Control|C", -5, 5).endswith("-5..5")
+          and s.legend(ch + "%Control|C", "a, b").endswith("a, b"))
+    s.open(ch)
+    s.set_value(ch + "%Control|N", "7")
+    s.save_defaults(ch)
+    s.close(ch)
+    s.open(ch)
+    check("save_defaults", s.get_value(ch + "%Control|N") == "7.0 (DBL)", s.get_value(ch + "%Control|N"))
+    s.close(ch)
+
     print(f"\n{sum(results)}/{len(results)} checks passed")
     return all(results)
 

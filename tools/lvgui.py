@@ -62,4 +62,23 @@ def gw_window():
 def result_png(w, path):
     raw = w.get_image(350, 155, 600, 335, X.ZPixmap, 0xffffffff)
     Image.frombytes('RGB', (600, 335), raw.data, 'raw', 'BGRX').save(path)
+
+
+def popups():
+    return {t.id: t for t in root.query_tree().children if t.get_attributes().map_state == 2}
+
+
+def newpop(before, wait=1.0):
+    time.sleep(wait)
+    return [t for i, t in popups().items() if i not in before]
+
+
+def hover(w, x, y):
+    for yy in (y - 6, y - 2, y):
+        move(w, x, yy); time.sleep(0.12)
+
+
+def save_png(w, path):
+    g = w.get_geometry(); raw = w.get_image(0, 0, g.width, g.height, X.ZPixmap, 0xffffffff)
+    Image.frombytes("RGB", (g.width, g.height), raw.data, "raw", "BGRX").save(path)
 if __name__=='__main__': exec(sys.argv[1])

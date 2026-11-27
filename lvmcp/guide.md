@@ -87,9 +87,13 @@ Always confirm with `terms`. Outputs usually come first:
   `Bundle` with matching element types.
 
 ## Front panel
-- `move("vi%Control|Weather", x, y)` moves an existing front-panel object (`%GObject|<label>` for diagram objects)
-  and saves the VI (runs vendor/Props.vi, a few seconds).
-- Not scriptable yet: resizing, chart scales, legends, colors. Choose sizes at `place` time.
+- `move("vi%Control|Weather", x, y)` moves a front-panel object; `move("vi%GObject|L1", x, y)` a diagram object.
+- `chart_scale("vi%Control|Chart", 0, 100)` fixes a waveform chart's Y range; `autoscale=True` turns autoscale on.
+- `legend("vi%Control|Chart", "SP, PV")` names the plots (in Bundle order) and shows one legend row per name.
+- `save_defaults(vi)` stores the current control values (set with `set_value`) as defaults.
+- These run helper VIs from vendor/ (a few seconds each) and save the target VI.
+- Resizing is not possible: LabVIEW's VI Server has no writable size for generic controls (Bounds is read-only).
+  Give `w,h` when placing.
 
 ## Errors
 - 1054: unknown style/class for place. 1055: wrong terminal index or resolver target. 1057: wrong class in resolver.

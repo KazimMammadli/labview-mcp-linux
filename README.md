@@ -43,11 +43,13 @@ python3 -m venv .venv && .venv/bin/pip install "mcp>=2.3" python-xlib pytest
 | `analyze(vi_path, part)` / `wires` / `errors` | same | list objects (`part="FP"` for the front panel), wires (with `broken`), IDE error list |
 | `run(vi_path, seconds)` | - | run the VI in Bridge's LabVIEW process (refused if it has compile errors), abort after `seconds` (0-600, 0 = keep running); then read indicators with `get_value("a.vi%Control|Out")` |
 | `open(vi_path)` | - | open the VI's front panel in Bridge's LabVIEW without running it (watch edits live) |
-| `save_defaults(vi_path)` | - | Edit > Make Current Values Default on the open VI, then save (checks the VI really got modified) |
+| `save_defaults(vi_path)` | Defaults.vi | make the current control values the saved defaults |
 | `start_bridge()` | - | start LabVIEW with Bridge.vi and run it (or just run it if it is open); no-op when it already listens |
 | `close(vi_path)` | - | abort and close a VI open in LabVIEW (needed before `new_vi` reuses its name) |
 | `create(vi_path, type, location, label, what)` | place | constants, controls or indicators of any type incl. arrays and clusters (`DBL[]`, `cluster(DBL, string)`) |
-| `move(target, x, y)` | Props.vi | move an existing object and save the VI (vendor/Props.vi: ReferenceResolver + Position property + Save Instrument) |
+| `move(target, x, y)` | Props.vi | move an existing front-panel or diagram object and save the VI |
+| `chart_scale(target, ymin, ymax, autoscale)` | Chart.vi | a waveform chart's Y range or autoscale |
+| `legend(target, names)` | Legend.vi | plot names and legend rows of a waveform chart |
 | `find(query)` | - | search everything LabVIEW offers: ~1,170 palette objects (marked if they cannot be placed) and ~19k library/example VIs |
 | `terms(vi_path, label)` | getNode | a node's terminals (index, name, direction, wire state), or a VI file's connector pane |
 | `connector(vi_path, label, cell)` | connector | put a control/indicator on a connector-pane cell, so the VI can be called as a subVI |
@@ -65,7 +67,7 @@ with the reason in the text.
 `tools/weather_station.py` (Case Structure with three frames) and `tools/pid_control.py` (PID loop with a simulated
 first-order plant, shift registers, chart) are larger examples built the same way.
 
-`tools/live_check.py` checks the whole toolset against LabVIEW in ~10 s (subVI call, arrays, clusters, string case
+`tools/live_check.py` checks the whole toolset against LabVIEW in ~25 s (subVI call, arrays, clusters, string case
 structure, library VI); `tools/probe_palette.py` re-checks which palette objects can be placed.
 
 `tools/demo.py` builds a full example (While Loop, Random Number, Wait 100 ms, indicator, Stop button) and checks
@@ -96,7 +98,9 @@ that it has no broken wires and no errors.
 - A wire that crosses a loop border creates an auto-indexed tunnel; set it Regular with `loop(target, "tunnel:0", "0")`.
 - `open`/`run`/`close` send key events to LabVIEW windows (X11/XWayland, no screenshots): it needs a desktop session and the
   stock LabVIEW file dialog.
-- Moving works through vendor/Props.vi (`move`); resizing, chart scales, legends and colors are not scriptable yet.
+- Property writes the Gateway lacks run through helper VIs in vendor/ (Props, Chart, Legend, Defaults): each one
+  resolves the target with Gateway's ReferenceResolver, writes the property or calls the method, and saves the VI.
+- Resizing generic controls is impossible through VI Server (Bounds is read-only); set sizes when placing.
 
 `lvmcp/guide.md` (served by the `guide` tool, and summarized in the server instructions) holds what an AI client needs
 to build VIs without trial and error.

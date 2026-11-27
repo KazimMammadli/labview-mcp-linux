@@ -244,66 +244,6 @@ def close(path: Path) -> str:
             d.close()
 
 
-EDIT_MENU = (40, 8)  # "Edit" in the front panel's menu bar
-EDIT_POPUP = (293, 609)  # size of LabVIEW 2026's front-panel Edit menu; anything else means a different layout
-MAKE_DEFAULT = (90, 190)  # "Make Current Values Default" inside that popup
-
-
-def _popup(d, title: str):
-    for top in d.screen().root.query_tree().children:  # menus are override-redirect top-level windows
-        try:
-            if _title(top) == title and top.get_attributes().map_state == X.IsViewable:
-                return top
-        except Exception:
-            pass
-
-
-def save_defaults(path: Path) -> str:
-    """Edit > Make Current Values Default on an open VI, then save it (aborts the VI first)."""
-    with _lock:
-        pid, d = bridge_pid(), _display()
-        try:
-            w = _window(d, pid, _is_panel(path))
-            if w is None:
-                raise RuntimeError(f"{path.name} is not open: open it and set the values first")
-            if _title(w) == path.name:  # running: the menu item is disabled, so abort and wait for the idle title
-                _key(d, w, ord("."), X.ControlMask)
-                w = _wait(d, pid, lambda t: _is_panel(path)(t) and t != path.name, "stopped VI", seconds=10)
-            time.sleep(0.3)
-            _click(d, w, *EDIT_MENU)
-            for _ in range(25):
-                if menu := _popup(d, "Edit"):
-                    break
-                time.sleep(0.2)
-            else:
-                raise RuntimeError("the Edit menu did not open")
-            g = menu.get_geometry()
-            if (g.width, g.height) != EDIT_POPUP:
-                _key(d, menu, ESCAPE)
-                raise RuntimeError(f"unexpected Edit menu size {g.width}x{g.height}; not clicking blindly")
-            time.sleep(0.6)  # a just-mapped menu ignores clicks for a moment
-            x, y = MAKE_DEFAULT
-            for yy in (y - 6, y - 2, y):  # the menu only activates an item the pointer has moved onto
-                menu.send_event(protocol.event.MotionNotify(
-                    time=X.CurrentTime, root=d.screen().root, window=menu, same_screen=1, child=X.NONE,
-                    root_x=0, root_y=0, event_x=x, event_y=yy, state=0, detail=0), propagate=True)
-                d.sync()
-                time.sleep(0.1)
-            _click(d, menu, x, y)
-            time.sleep(0.5)
-            _key(d, w, ESCAPE)  # the menu bar stays active after the click and would swallow later keys
-            try:  # a real change marks the VI modified
-                _wait(d, pid, lambda t: _is_panel(path)(t) and t.endswith("*"), "modified mark", seconds=5)
-            except RuntimeError:
-                raise RuntimeError("Make Current Values Default had no effect (values already default, "
-                                   "or the menu did not take the click)") from None
-            _key(d, w, ord("s"), X.ControlMask)
-            _wait(d, pid, lambda t: _is_panel(path)(t) and not t.endswith("*"), "saved front panel", seconds=10)
-            return f"saved current values of {path.name} as defaults"
-        finally:
-            d.close()
-
-
 def start_bridge(vi: Path, seconds: float = 120) -> str:
     """Run Bridge.vi: press Ctrl+R if it is open but idle, else start LabVIEW with it. No-op if the port listens."""
     try:
