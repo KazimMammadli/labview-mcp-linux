@@ -457,3 +457,22 @@ def test_chart_scale_and_legend_use_helpers(calls, monkeypatch, tmp_path):
         server.legend("/etc/a.vi%Control|C", "a")
     with pytest.raises(ValueError):
         server.chart_scale(t, 5, 1)
+
+
+def test_legend_falls_back_to_graph_helper(calls, monkeypatch, tmp_path):
+    rec = []
+
+    def helper(name, **kw):
+        rec.append(name)
+        if name == "Legend.vi":
+            raise RuntimeError("ERROR 1057: To More Specific Class in Legend.vi")
+        return "ok"
+    monkeypatch.setattr(server, "_helper", helper)
+    server.legend(str(tmp_path / "a.vi") + "%Control|G", "a, b")
+    assert rec == ["Legend.vi", "LegendGraph.vi"]
+
+
+def test_create_refuses_multidimensional_arrays(calls, tmp_path):
+    with pytest.raises(ValueError, match="1D"):
+        server.create(str(tmp_path / "a.vi"), "DBL[][]", "1,1", "X")
+    assert calls == []

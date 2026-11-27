@@ -23,7 +23,8 @@ Use `batch` for long builds: one request, stops at the first failing step.
 - Constants: `numconst` (I32 unless set with fmt `frc`), `strconst`, `False Constant`/`True Constant`.
 - Arrays and clusters (constants, controls, indicators): `create(vi, "DBL[]", "x,y", "Arr")`,
   `create(vi, "cluster(DBL, string)", "x,y", "G", what="control")`, `what="indicator"` for results. Elements get the
-  labels `<label>_e` (array) and `<label>_0`, `<label>_1`, ... (cluster). By hand: place the shell
+  labels `<label>_e` (array) and `<label>_0`, `<label>_1`, ... (cluster). Arrays are 1D (`T[][]` is refused);
+  nest them inside clusters or clusters inside them freely. By hand: place the shell
   (`Array (block diagram constant)`, `Cluster Constant`, `Array (modern)`, `Cluster (modern)`) on `vi|BD` or `vi|FP`,
   then place the element inside with `vi|FP%GObject|<shell label>`.
 - `find` marks the 28 palette objects that cannot be placed by script; `Race Structure` and `Plug-In Control True`
@@ -88,10 +89,13 @@ Always confirm with `terms`. Outputs usually come first:
 
 ## Front panel
 - `move("vi%Control|Weather", x, y)` moves a front-panel object; `move("vi%GObject|L1", x, y)` a diagram object.
-- `chart_scale("vi%Control|Chart", 0, 100)` fixes a waveform chart's Y range; `autoscale=True` turns autoscale on.
-- `legend("vi%Control|Chart", "SP, PV")` names the plots (in Bundle order) and shows one legend row per name.
+- `chart_scale("vi%Control|Chart", 0, 100)` fixes the Y range of a waveform chart, waveform graph or XY graph;
+  `autoscale=True` turns autoscale on.
+- `legend("vi%Control|Chart", "SP, PV")` names the plots (in Bundle order) and shows one legend row per name; works
+  for charts and graphs.
 - `save_defaults(vi)` stores the current control values (set with `set_value`) as defaults.
-- These run helper VIs from vendor/ (a few seconds each) and save the target VI.
+- These run helper VIs from vendor/ (a few seconds each) and save the target VI, including any unsaved edits made
+  to it by hand in LabVIEW.
 - Resizing is not possible: LabVIEW's VI Server has no writable size for generic controls (Bounds is read-only).
   Give `w,h` when placing.
 

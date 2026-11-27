@@ -287,7 +287,7 @@ def parse_expr(s):
             return ('arr', [])
         if inner.startswith('['):                 # rows or cluster elements
             return ('arr', [parse_expr(x) for x in split_top(inner, '[', ']')])
-        return ('arr', [parse_expr(x) for x in inner.split(',')])
+        return ('arr', [parse_expr(x) for x in split_top(inner, '[', ']')])  # keeps c:(..) elements whole
     if s[:2] in ('i8', 'i1', 'i3', 'u8') or (s[0] in 'iu' and s[1:3].rstrip(':').isdigit()):
         return ('int', int(s.split(':', 1)[1]))
     try:
@@ -321,6 +321,11 @@ def enc_data(td, val):
         if kind != 'arr':
             raise ValueError('array expected')
         items = v
+        depth, probe = 1, v
+        while probe and probe[0][0] == 'arr':
+            depth, probe = depth + 1, probe[0][1]
+        if depth != td.info['ndims'] and v:
+            raise ValueError('array has %d dimension(s), value has %d' % (td.info['ndims'], depth))
         dims = [len(items)]
         while isinstance(items[0], tuple) and items[0][0] == 'arr':
             items = [x[1] for x in items]

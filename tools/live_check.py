@@ -117,6 +117,28 @@ def main():
     check("save_defaults", s.get_value(ch + "%Control|N") == "7.0 (DBL)", s.get_value(ch + "%Control|N"))
     s.close(ch)
 
+    # graphs share chart_scale; legend falls back to the graph helper
+    gr = str(DIR / "graphs.vi")
+    s.close(gr)
+    s.new_vi(gr)
+    for i, kind in enumerate(("Waveform Graph (modern)", "XY Graph (modern)")):
+        s.place(gr, kind, f"{20 + 340 * i},20,300,160", f"G{i}")
+        check(f"{kind}: scale + legend", s.chart_scale(f"{gr}%Control|G{i}", 0, 10).endswith("0..10")
+              and s.legend(f"{gr}%Control|G{i}", "a, b").endswith("a, b"))
+
+    # nested types: array of clusters and cluster holding an array
+    ne = str(DIR / "nested.vi")
+    s.close(ne)
+    s.new_vi(ne)
+    s.create(ne, "cluster(DBL, bool)[]", "20,20", "AC")
+    s.set_value(ne + "%Constant|AC", "[c:(1.5, b:true), c:(2.5, b:false)]", "expr")
+    v = s.get_value(ne + "%Constant|AC")
+    check("array of clusters", v == "[{AC_e_0=1.5, AC_e_1=True}, {AC_e_0=2.5, AC_e_1=False}] (Array)", v)
+    s.create(ne, "cluster(DBL[], string)", "20,200", "CA")
+    s.set_value(ne + "%Constant|CA", "c:([1, 2], s:x)", "expr")
+    v = s.get_value(ne + "%Constant|CA")
+    check("cluster holding an array", v == '{CA_0=[1.0, 2.0], CA_1="x"} (Cluster)', v)
+
     print(f"\n{sum(results)}/{len(results)} checks passed")
     return all(results)
 

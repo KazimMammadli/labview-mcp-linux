@@ -28,3 +28,15 @@ def test_unknown_type_rejected():
     with pytest.raises(ValueError, match="unknown type"):
         types.descriptor("float")
 
+
+
+def test_array_of_clusters_expression():
+    td = types.tree("cluster(DBL, bool)[]")
+    data = lv_flat.enc_data(td, lv_flat.parse_expr("[c:(1.5, b:true), c:(2.5, b:false)]"))
+    value, _ = lv_flat.dec_data(td, data, 0)
+    assert lv_flat.fmt(value).count("1.5") == 1 and "2.5" in lv_flat.fmt(value)
+
+
+def test_dimension_mismatch_is_an_error():
+    with pytest.raises(ValueError, match="dimension"):
+        lv_flat.enc_data(types.tree("DBL[]"), lv_flat.parse_expr("[[1,2],[3,4]]"))

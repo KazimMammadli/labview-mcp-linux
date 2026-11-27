@@ -261,6 +261,8 @@ ELEMENT = {
 
 
 def _check_creatable(td, what: str) -> None:
+    if td.code == 0x40 and td.info["ndims"] != 1:
+        raise ValueError("create builds 1D arrays only (the array shell starts with one dimension)")
     if td.code in (0x40, 0x50):
         for child in td.children:
             _check_creatable(child, what)
@@ -328,7 +330,7 @@ def _target_allowed(target: str) -> None:
 
 
 def chart_scale(target: str, ymin: float, ymax: float, autoscale: bool = False) -> str:
-    """Set a waveform chart's Y scale (`a.vi%Control|Chart`): fixed ymin..ymax, or autoscale=True for continuous
+    """Set a chart's or graph's Y scale (`a.vi%Control|Chart`): fixed ymin..ymax, or autoscale=True for continuous
     autoscaling. Saves the VI (runs vendor/Chart.vi)."""
     if ymin >= ymax:
         raise ValueError("ymin must be below ymax")
@@ -338,10 +340,15 @@ def chart_scale(target: str, ymin: float, ymax: float, autoscale: bool = False) 
 
 
 def legend(target: str, names: str) -> str:
-    """Name a waveform chart's plots and show one legend row per name: names `SP, PV`. Saves the VI
-    (runs vendor/Legend.vi)."""
+    """Name the plots of a waveform chart, waveform graph or XY graph and show one legend row per name: names
+    `SP, PV`. Saves the VI (runs vendor/Legend.vi or LegendGraph.vi)."""
     _target_allowed(target)
-    _helper("Legend.vi", target=target, names=names)
+    try:
+        _helper("Legend.vi", target=target, names=names)  # waveform charts
+    except RuntimeError as e:
+        if "1057" not in str(e):  # 1057: not a chart; graphs have their own legend properties
+            raise
+        _helper("LegendGraph.vi", target=target, names=names)  # waveform and XY graphs
     return f"legend of {target.rpartition('|')[2]}: {names}"
 
 
