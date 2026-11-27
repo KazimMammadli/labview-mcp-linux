@@ -1,0 +1,427 @@
+from pathlib import Path
+
+import pytest
+
+from lvmcp import safety, server
+
+
+@pytest.fixture
+def calls(monkeypatch, tmp_path):
+    rec = []
+    monkeypatch.setattr(server, "send", lambda *a: rec.append(a) or "ok")
+    monkeypatch.setattr(server, "ALLOWED", [tmp_path])
+    monkeypatch.setattr(safety, "_backed_up", set())
+    monkeypatch.setattr(server.runner, "conflict", lambda p: None)
+    return rec
+
+
+def test_ping(calls):
+    server.ping()
+    assert calls == [("ping",)]
+
+
+def test_new_vi(calls, tmp_path):
+    p = str(tmp_path / "a.vi")
+    server.new_vi(p)
+    assert calls == [("newvi", "", p)]
+
+
+def test_place_default_label(calls, tmp_path):
+    p = str(tmp_path / "a.vi")
+    server.place(p, "any:2002", "100,100")
+    assert calls == [("place", p, "any:2002", "100,100", "-")]
+
+
+def test_wire(calls, tmp_path):
+    p = str(tmp_path / "a.vi")
+    server.wire(p, "A|B", "out|0|in|1")
+    assert calls == [("wire", p, "A|B", "out|0|in|1")]
+
+
+def test_set_and_get_value_use_resolver_target(calls, tmp_path):
+    t = str(tmp_path / "a.vi") + "%NumericConstant|N"
+    server.set_value(t, "100")
+    server.get_value(t)
+    assert calls == [("setval", t, "100", "dec"), ("getval", t)]
+
+
+def test_resolver_target_backs_up_base_vi(calls, tmp_path):
+    vi = tmp_path / "a.vi"
+    vi.write_bytes(b"orig")
+    server.set_value(str(vi) + "%NumericConstant|N", "1")
+    assert (tmp_path / "a.bak.vi").read_bytes() == b"orig"
+
+
+def test_place_resolves_palette_name(calls, tmp_path):
+    p = str(tmp_path / "a.vi")
+    server.place(p, "while loop", "1,1,200,150", "L1")
+    server.place(p, "Wait (ms)", "1,1")
+    server.place(p, "numconst", "1,1")
+    assert [c[2] for c in calls] == ["any:2003", "any:1302", "numconst"]
+
+
+def test_loop_and_cleanup(calls, tmp_path):
+    t = str(tmp_path / "a.vi") + "%WhileLoop|L1"
+    server.loop(t, "tunnel:0", "0")
+    server.cleanup(str(tmp_path / "a.vi"))
+    assert calls == [("loop", t, "tunnel:0", "0", ""), ("BD", str(tmp_path / "a.vi"), "CleanUp")]
+
+
+def test_read_verbs(calls, tmp_path):
+    p = str(tmp_path / "a.vi")
+    server.analyze(p)
+    server.wires(p)
+    server.errors(p)
+    assert calls == [("analyze", p), ("wires", p), ("errors", p)]
+
+
+def test_raw_read_verb_passes_through(calls):
+    server.raw("getNode", "/x.vi", "terms")
+    assert calls == [("getNode", "/x.vi", "terms", "", "")]
+
+
+def test_raw_write_verbs_use_allow_list(calls, tmp_path):
+    with pytest.raises(PermissionError):
+        server.raw("newvi", "", "/etc/x.vi")
+    with pytest.raises(PermissionError):
+        server.raw("delete", "/etc/a.vi", "GObject", "L:x")
+    p = str(tmp_path / "a.vi")
+    server.raw("newvi", "", p)
+    server.raw("delete", p, "GObject", "L:x")
+    assert calls == [("newvi", "", p), ("delete", p, "GObject", "L:x", "")]
+
+
+def test_tilde_path_sent_expanded(calls, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    server.place("~/a.vi", "Add", "1,1")
+    server.set_value("~/a.vi%NumericConstant|N", "1")
+    p = str(tmp_path / "a.vi")
+    assert [c[1] for c in calls] == [p, p + "%NumericConstant|N"]
+
+
+def test_relative_and_non_vi_paths_refused(calls, tmp_path):
+    with pytest.raises(PermissionError):
+        server.new_vi("a.vi")
+    with pytest.raises(PermissionError):
+        server.new_vi(str(tmp_path / "x.py"))
+    assert calls == []
+
+
+def test_write_outside_allowed_refused(calls):
+    with pytest.raises(PermissionError):
+        server.place("/etc/x.vi", "any:2002", "1,1")
+    assert calls == []
+
+
+def test_write_makes_backup(calls, tmp_path):
+    vi = tmp_path / "a.vi"
+    vi.write_bytes(b"orig")
+    server.delete(str(vi), "L:N")
+    assert (tmp_path / "a.bak.vi").read_bytes() == b"orig"
+    assert calls == [("delete", str(vi), "GObject", "L:N")]
+
+
+def test_gateway_error_reply_raises(monkeypatch, tmp_path):
+    monkeypatch.setattr(server, "send", lambda *a: "ERROR 1054: New VI Object")
+    monkeypatch.setattr(server, "ALLOWED", [tmp_path])
+    with pytest.raises(RuntimeError, match="1054"):
+        server.place(str(tmp_path / "a.vi"), "Add", "1,1")
+    with pytest.raises(RuntimeError):
+        server.ping()
+
+
+def test_analyze_front_panel(calls, tmp_path):
+    p = str(tmp_path / "a.vi")
+    server.analyze(p, "FP")
+    assert calls == [("analyze", p, "FP")]
+
+
+def _getval_xml(types, data):
+    i16 = "".join(f"<I16>\n<Name></Name>\n<Val>{t}</Val>\n</I16>\n" for t in types)
+    return (f"<Cluster>\n<Name></Name>\n<NumElts>2</NumElts>\n<Array>\n<Name>type string</Name>\n"
+            f"<Dimsize>{len(types)}</Dimsize>\n{i16}</Array>\n<String>\n<Name></Name>\n<Val>{data}</Val>\n"
+            f"</String>\n</Cluster>\n")
+
+
+@pytest.mark.parametrize("types,data,want", [
+    ([6, 16387, 321], "00000002", "2 (I32)"),
+    ([8, 16394, 847, 30068], "4004000000000000", "2.5 (DBL)"),
+    ([10, 16432, -1, -1, 340], "0000000868656C6C6F20C3A9", "hello é (string)"),
+    ([6, 16417, 326], "01", "True (boolean)"),
+])
+def test_get_value_decodes_scalars(monkeypatch, types, data, want):
+    monkeypatch.setattr(server, "send", lambda *a: _getval_xml(types, data))
+    assert server.get_value("/x.vi%Constant|A") == want
+
+
+def test_get_value_sgl_and_malformed(monkeypatch):
+    monkeypatch.setattr(server, "send", lambda *a: _getval_xml([6, 16393, 1], "3DCCCCCD"))
+    assert server.get_value("/x.vi%Constant|A") == "0.1 (SGL)"
+    for bad in (_getval_xml([6, 16387, 1], "zz"), _getval_xml([6, 16387, 1], "00")):
+        monkeypatch.setattr(server, "send", lambda *a: bad)
+        assert server.get_value("/x.vi%Constant|A") == bad
+
+
+def test_get_value_unknown_type_returns_raw(monkeypatch):
+    raw = _getval_xml([6, 16448, 1], "00")
+    monkeypatch.setattr(server, "send", lambda *a: raw)
+    assert server.get_value("/x.vi%Constant|A") == raw
+
+
+def test_run_checks_path_and_calls_runner(calls, monkeypatch, tmp_path):
+    rec = []
+    vi = tmp_path / "a.vi"
+    vi.write_bytes(b"x")
+    monkeypatch.setattr(server, "send", lambda *a: "Errors of a.vi. Errors list = '' Details = ''")
+    monkeypatch.setattr(server.runner, "run", lambda p, s: rec.append((p, s)) or "ok")
+    server.run(str(vi), 1.5)
+    assert rec == [(vi, 1.5)]
+    with pytest.raises(PermissionError):
+        server.run("/etc/a.vi")
+
+
+def test_run_refuses_missing_broken_or_bad_seconds(calls, monkeypatch, tmp_path):
+    monkeypatch.setattr(server.runner, "run", lambda p, s: pytest.fail("must not run"))
+    with pytest.raises(FileNotFoundError):
+        server.run(str(tmp_path / "missing.vi"))
+    vi = tmp_path / "a.vi"
+    vi.write_bytes(b"x")
+    monkeypatch.setattr(server, "send", lambda *a: "Errors list = 'Add: unwired terminal' Details = ''")
+    with pytest.raises(RuntimeError, match="unwired"):
+        server.run(str(vi))
+    for bad in (-1, 601):
+        with pytest.raises(ValueError):
+            server.run(str(vi), bad)
+
+
+def test_open_vi_conflict_blocks_reads_and_writes(calls, monkeypatch, tmp_path):
+    monkeypatch.setattr(server.runner, "conflict", lambda p: f"{p.name} clash")
+    p = str(tmp_path / "a.vi")
+    with pytest.raises(RuntimeError, match="clash"):
+        server.place(p, "Add", "1,1")
+    with pytest.raises(RuntimeError, match="clash"):
+        server.analyze(p)
+    with pytest.raises(RuntimeError, match="clash"):
+        server.get_value(p + "%Control|Out")
+    assert calls == []
+
+
+def test_open_checks_path_and_calls_runner(calls, monkeypatch, tmp_path):
+    rec = []
+    vi = tmp_path / "a.vi"
+    vi.write_bytes(b"x")
+    monkeypatch.setattr(server.runner, "open_vi", lambda p: rec.append(p) or "ok")
+    server.open(str(vi))
+    assert rec == [vi]
+
+
+def test_mcp_error_carries_reason(calls):
+    import asyncio
+    from mcp.server.mcpserver.exceptions import ToolError
+    with pytest.raises(ToolError, match="PermissionError: path not allowed"):
+        asyncio.run(server.mcp.call_tool("new_vi", {"path": "/etc/x.vi"}))
+
+
+def test_close_checks_path_and_calls_runner(monkeypatch, tmp_path):
+    rec = []
+    monkeypatch.setattr(server, "ALLOWED", [tmp_path])
+    monkeypatch.setattr(server.runner, "close", lambda p: rec.append(p) or "ok")
+    server.close(str(tmp_path / "a.vi"))
+    assert rec == [tmp_path / "a.vi"]
+    with pytest.raises(PermissionError):
+        server.close("/etc/a.vi")
+
+
+@pytest.mark.parametrize("types,old,value,new", [
+    ([8, 16394, 847, 30068], "0000000000000000", "2.5", "4004000000000000"),
+    ([6, 16387, 321], "00000000", "-1", "FFFFFFFF"),
+    ([6, 16417, 326], "00", "true", "01"),
+    ([10, 16432, -1, -1, 340], "00000000", "hi é", "00000005686920C3A9"),
+])
+def test_set_value_on_control_goes_through_xml(calls, monkeypatch, tmp_path, types, old, value, new):
+    rec = []
+
+    def fake(*a):
+        rec.append(a)
+        return _getval_xml(types, old) if a[0] == "getval" else "set: ok"
+    monkeypatch.setattr(server, "send", fake)
+    t = str(tmp_path / "a.vi") + "%Control|SP"
+    server.set_value(t, value)
+    verb, target, payload, fmt = rec[-1]
+    assert (verb, target, fmt) == ("setval", t, "XML")
+    assert f"<Val>{new}</Val>" in payload and "\n" not in payload
+
+
+def test_run_on_a_running_vi_skips_error_check(calls, monkeypatch, tmp_path):
+    vi = tmp_path / "a.vi"
+    vi.write_bytes(b"x")
+    monkeypatch.setattr(server, "send", lambda *a: "ERROR 1073: Invoke Node in Gateway.vi Method Name: Get Errors")
+    monkeypatch.setattr(server.runner, "run", lambda p, s: "ran")
+    assert server.run(str(vi), 0.1) == "ran"
+
+
+def test_save_defaults_checks_path_and_calls_runner(calls, monkeypatch, tmp_path):
+    rec = []
+    vi = tmp_path / "a.vi"
+    vi.write_bytes(b"x")
+    monkeypatch.setattr(server.runner, "save_defaults", lambda p: rec.append(p) or "ok")
+    server.save_defaults(str(vi))
+    assert rec == [vi]
+    with pytest.raises(PermissionError):
+        server.save_defaults("/etc/a.vi")
+
+
+def test_place_resolves_library_vi(calls, monkeypatch, tmp_path):
+    monkeypatch.setattr(server.catalog, "resolve_vi", lambda name: Path("/lv/pid.llb/PID.vi") if name == "PID" else None)
+    p = str(tmp_path / "a.vi")
+    server.place(p, "PID", "1,1")
+    server.place(p, "numconst", "1,1")
+    assert [c[2] for c in calls] == ["any:0/lv/pid.llb/PID.vi", "numconst"]
+
+
+def test_terms(calls, tmp_path):
+    p = str(tmp_path / "a.vi")
+    server.terms(p, "MulP")
+    server.terms(p)
+    assert calls == [("getNode", p + "%GObject|MulP", "terms"), ("getNode", p, "terms")]
+
+
+def test_connector(calls, tmp_path):
+    p = str(tmp_path / "a.vi")
+    server.connector(p, "In1", 3)
+    server.connector(p, "", 3)
+    assert calls == [("connector", p, "", "L:In1", "3"), ("connector", p, "", "disconnect", "3")]
+
+
+def test_case_frames(calls, tmp_path):
+    t = str(tmp_path / "a.vi") + "%GObject|CS1"
+    server.case(t, "getFrames")
+    server.case(t, "addFrame", "1,1")
+    server.case(t, "setFrameNames", "a, b")
+    assert calls[:2] == [("case", t, "getFrames", ""), ("case", t, "addFrame", "1,1")]
+    verb, target, action, payload = calls[2]
+    assert (verb, target, action) == ("case", t, "setFrameNames")
+    assert "<Val>00000002000000016100000001" + "62</Val>" in payload
+
+
+def test_batch_runs_steps_and_stops_at_first_error(calls, tmp_path):
+    p = str(tmp_path / "a.vi")
+    out = server.batch([{"tool": "place", "args": {"vi_path": p, "type": "Add", "location": "1,1", "label": "A"}},
+                        {"tool": "place", "args": {"vi_path": "/etc/x.vi", "type": "Add", "location": "1,1"}},
+                        {"tool": "wires", "args": {"vi_path": p}}])
+    assert calls == [("place", p, "any:1050", "1,1", "A")]
+    assert "1 place: ok" in out and "2 place: PermissionError" in out and "stopped" in out
+
+
+def test_guide():
+    assert "sli0|" in server.guide()
+    case = server.guide("case")
+    assert "cs|-1" in case and "sli0|" not in case
+
+
+ARRAY_TYPES = [14, 64, 1, -1, -1, 4, 10]  # 1D array of DBL
+
+
+def test_get_value_decodes_array(monkeypatch):
+    monkeypatch.setattr(server, "send", lambda *a: _getval_xml(ARRAY_TYPES, "000000023FF00000000000004000000000000000"))
+    assert server.get_value("/x.vi%Constant|A") == "[1.0, 2.0] (Array)"
+
+
+def test_set_value_expression_for_array(calls, monkeypatch, tmp_path):
+    rec = []
+
+    def fake(*a):
+        rec.append(a)
+        return _getval_xml(ARRAY_TYPES, "00000000") if a[0] == "getval" else "set: ok"
+    monkeypatch.setattr(server, "send", fake)
+    t = str(tmp_path / "a.vi") + "%Constant|A"
+    server.set_value(t, "[1.0, 2.0]", "expr")
+    verb, target, payload, fmt = rec[-1]
+    assert (verb, fmt) == ("setval", "XML")
+    assert "000000023ff00000000000004000000000000000" in payload.lower()
+
+
+def test_create_builds_shells_and_elements(calls, tmp_path):
+    p = str(tmp_path / "a.vi")
+    server.create(p, "DBL[]", "20,30", "A")
+    server.create(p, "cluster(DBL, string)", "200,30", "G", what="control")
+    assert calls == [
+        ("place", p + "|BD", "any:2070", "20,30,100,60", "A"),
+        ("place", p + "|BD%GObject|A", "any:2005", "5,5,40,20", "A_e"),
+        ("setval", p + "%NumericConstant|A_e", "0", "frc"),
+        ("place", p + "|FP", "any:21607", "200,30,160,90", "G"),
+        ("place", p + "|FP%GObject|G", "any:21003", "5,5,80,30", "G_0"),
+        ("place", p + "|FP%GObject|G", "any:21701", "5,45,80,30", "G_1"),
+    ]
+    with pytest.raises(ValueError):
+        server.create(p, "DBL", "1,1", "X", what="wire")
+
+
+def test_place_refuses_objects_that_crash_labview(calls, monkeypatch, tmp_path):
+    monkeypatch.setattr(server.catalog, "PLACEABLE", {"Race Structure": "crashed LabVIEW right after placing"})
+    with pytest.raises(ValueError, match="crashed LabVIEW"):
+        server.place(str(tmp_path / "a.vi"), "Race Structure", "1,1,100,100")
+    assert calls == []
+
+
+def test_bd_fp_target_suffix_is_allowed_and_kept(calls, tmp_path):
+    p = str(tmp_path / "a.vi")
+    server.place(p + "|FP", "Cluster (modern)", "1,1,100,80", "C")
+    server.place(p + "|FP%GObject|C", "Numeric Control (modern)", "5,5,60,30", "K")
+    assert [c[1] for c in calls] == [p + "|FP", p + "|FP%GObject|C"]
+
+
+def test_crash_guard_ignores_case(calls, monkeypatch, tmp_path):
+    monkeypatch.setattr(server.catalog, "PLACEABLE", {"Race Structure": "crashed LabVIEW right after placing"})
+    with pytest.raises(ValueError, match="crashed"):
+        server.place(str(tmp_path / "a.vi"), "race structure", "1,1,100,100")
+    assert calls == []
+
+
+def test_batch_reports_bad_steps(calls, tmp_path):
+    p = str(tmp_path / "a.vi")
+    out = server.batch([{"tool": "place", "args": {"vi_path": p, "type": "Add", "location": "1,1"}}, "oops"])
+    assert "1 place: ok" in out and "2 " in out and "stopped at step 2" in out
+    out = server.batch([{"tool": "place", "args": "x"}])
+    assert "stopped at step 1" in out
+
+
+def test_create_refuses_types_it_cannot_make(calls, tmp_path):
+    p = str(tmp_path / "a.vi")
+    for t in ("path", "U8[]", "SGL", "cluster(I64, DBL)"):
+        with pytest.raises(ValueError):
+            server.create(p, t, "1,1", "X")
+    with pytest.raises(ValueError):
+        server.create(p, "I32", "1,1", "X", what="control")  # panel numbers are DBL
+    assert calls == []
+
+
+@pytest.mark.parametrize("arg,names", [
+    ("a, Default, b", ["a, Default", "b"]),
+    ("a, default", ["a, Default"]),
+])
+def test_frame_names(arg, names):
+    assert server._frame_names(arg) == names
+
+
+@pytest.mark.parametrize("arg", ["Default, a", "Default", ""])
+def test_frame_names_rejects_default_without_name(arg):
+    with pytest.raises(ValueError):
+        server._frame_names(arg)
+
+
+def test_encode_i64_exact_and_unsigned_negative():
+    xml = _getval_xml([6, 16388, 1], "0000000000000000")
+    assert "<Val>0020000000000001</Val>" in server._encode(xml, "9007199254740993")
+    with pytest.raises(ValueError):
+        server._encode(_getval_xml([6, 16391, 1], "00000000"), "-1")
+
+
+def test_decode_never_raises():
+    weird = _getval_xml([6, 16448, 1, 2], "zz")
+    assert server._decode(weird) == weird
+
+
+def test_raw_write_verb_any_case(calls):
+    with pytest.raises(PermissionError):
+        server.raw("Place", "/etc/a.vi", "Add", "1,1")

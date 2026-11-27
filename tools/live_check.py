@@ -1,0 +1,108 @@
+"""End-to-end check of the tools against a running LabVIEW + Bridge.vi. Run: .venv/bin/python -m tools.live_check
+Builds a subVI and a caller under demo/live_check/, runs it and compares values; prints PASS/FAIL per check."""
+import sys
+import time
+from pathlib import Path
+
+from lvmcp import server as s
+
+DIR = Path(__file__).resolve().parents[1] / "demo" / "live_check"
+SUB, MAIN = str(DIR / "times_two.vi"), str(DIR / "caller.vi")
+results = []
+
+
+def check(name, cond, detail=""):
+    results.append(cond)
+    print(f"{'PASS' if cond else 'FAIL'}  {name}  {detail}")
+
+
+def main():
+    DIR.mkdir(parents=True, exist_ok=True)
+    for vi in (MAIN, SUB):
+        s.close(vi)
+
+    hits = s.find("simple error handler")
+    check("find library VI", "Simple Error Handler.vi | vi |" in hits, hits.splitlines()[0])
+
+    # subVI: Out = In * 2, In on cell 1, Out on cell 2
+    out = s.batch([
+        {"tool": "new_vi", "args": {"path": SUB}},
+        {"tool": "place", "args": {"vi_path": SUB, "type": "Numeric Control (modern)", "location": "20,40,80,30", "label": "In"}},
+        {"tool": "place", "args": {"vi_path": SUB, "type": "Numeric Indicator (modern)", "location": "220,40,80,30", "label": "Out"}},
+        {"tool": "place", "args": {"vi_path": SUB, "type": "Multiply", "location": "150,60", "label": "M"}},
+        {"tool": "place", "args": {"vi_path": SUB, "type": "numconst", "location": "100,110", "label": "Two"}},
+        {"tool": "set_value", "args": {"target": SUB + "%NumericConstant|Two", "value": "2"}},
+        {"tool": "wire", "args": {"vi_path": SUB, "labels": "In|M", "terminals": "c|0|n|2"}},
+        {"tool": "wire", "args": {"vi_path": SUB, "labels": "Two|M", "terminals": "c|0|n|1"}},
+        {"tool": "wire", "args": {"vi_path": SUB, "labels": "M|Out", "terminals": "n|0|c|0"}},
+        {"tool": "connector", "args": {"vi_path": SUB, "label": "In", "cell": 1}},
+        {"tool": "connector", "args": {"vi_path": SUB, "label": "Out", "cell": 2}},
+    ])
+    check("batch builds the subVI", "stopped" not in out, out.splitlines()[-1])
+    pane = s.terms(SUB)
+    check("connector pane", "Control[1]" in pane and "In" in pane and "Out" in pane, pane.replace("\n", " | ")[:160])
+
+    # caller: 21 -> subVI -> Twice; array constant -> Add Array Elements -> Sum; cluster control; library VI
+    out = s.batch([
+        {"tool": "new_vi", "args": {"path": MAIN}},
+        {"tool": "place", "args": {"vi_path": MAIN, "type": SUB, "location": "150,60", "label": "S1"}},
+        {"tool": "place", "args": {"vi_path": MAIN, "type": "numconst", "location": "40,60", "label": "C21"}},
+        {"tool": "set_value", "args": {"target": MAIN + "%NumericConstant|C21", "value": "21"}},
+        {"tool": "place", "args": {"vi_path": MAIN, "type": "Numeric Indicator (modern)", "location": "300,20,80,30", "label": "Twice"}},
+        {"tool": "wire", "args": {"vi_path": MAIN, "labels": "C21|S1", "terminals": "c|0|n|1"}},
+        {"tool": "wire", "args": {"vi_path": MAIN, "labels": "S1|Twice", "terminals": "n|2|c|0"}},
+        {"tool": "create", "args": {"vi_path": MAIN, "type": "DBL[]", "location": "40,200", "label": "Arr"}},
+        {"tool": "set_value", "args": {"target": MAIN + "%Constant|Arr", "value": "[1.5, 2.5, 3]", "fmt": "expr"}},
+        {"tool": "place", "args": {"vi_path": MAIN, "type": "Add Array Elements", "location": "150,200", "label": "Sum1"}},
+        {"tool": "place", "args": {"vi_path": MAIN, "type": "Numeric Indicator (modern)", "location": "300,90,80,30", "label": "Sum"}},
+        {"tool": "create", "args": {"vi_path": MAIN, "type": "cluster(DBL, string)", "location": "420,20", "label": "Gains", "what": "control"}},
+        {"tool": "create", "args": {"vi_path": MAIN, "type": "DBL[]", "location": "420,150", "label": "Out", "what": "indicator"}},
+        {"tool": "place", "args": {"vi_path": MAIN, "type": "Simple Error Handler", "location": "300,300", "label": "Err"}},
+    ])
+    check("batch builds the caller", "stopped" not in out, out.splitlines()[-1])
+    t = s.terms(MAIN, "Sum1")
+    k_in = next(line.split("[")[1].split("]")[0] for line in t.splitlines() if "isSource: 0" in line)
+    k_out = next(line.split("[")[1].split("]")[0] for line in t.splitlines() if "isSource: 1" in line)
+    s.wire(MAIN, "Arr|Sum1", f"c|0|n|{k_in}")
+    s.wire(MAIN, "Sum1|Sum", f"n|{k_out}|c|0")
+    check("array constant value", s.get_value(MAIN + "%Constant|Arr") == "[1.5, 2.5, 3.0] (Array)",
+          s.get_value(MAIN + "%Constant|Arr"))
+    w, e = s.wires(MAIN), s.errors(MAIN)
+    s.wire(MAIN, "Arr|Out", "c|0|c|0")  # array constant straight to the array indicator
+    check("caller compiles", "broken: 1" not in w and "Errors list = ''" in e, e[-80:].strip())
+    check("library VI terminals", "error in" in s.terms(MAIN, "Err"))
+
+    s.run(MAIN, 0.5)
+    check("subVI call: 21 * 2", s.get_value(MAIN + "%Control|Twice") == "42.0 (DBL)", s.get_value(MAIN + "%Control|Twice"))
+    check("array indicator", s.get_value(MAIN + "%Control|Out") == "[1.5, 2.5, 3.0] (Array)",
+          s.get_value(MAIN + "%Control|Out"))
+    check("array sum: 1.5+2.5+3", s.get_value(MAIN + "%Control|Sum") == "7.0 (DBL)", s.get_value(MAIN + "%Control|Sum"))
+    s.set_value(MAIN + "%Control|Gains", "c:(2.5, s:abc)", "expr")
+    g = s.get_value(MAIN + "%Control|Gains")
+    check("cluster control set/get", g == '{Gains_0=2.5, Gains_1="abc"} (Cluster)', g)
+    s.close(MAIN)
+
+    # case structure with a string selector
+    cs = str(DIR / "colors.vi")
+    s.close(cs)
+    s.batch([
+        {"tool": "new_vi", "args": {"path": cs}},
+        {"tool": "place", "args": {"vi_path": cs, "type": "strconst", "location": "20,80", "label": "Color"}},
+        {"tool": "place", "args": {"vi_path": cs, "type": "Case Structure", "location": "120,40,200,150", "label": "CS1"}},
+        {"tool": "wire", "args": {"vi_path": cs, "labels": "Color|CS1", "terminals": "c|0|cs|-1"}},
+    ])
+    s.case(cs + "%GObject|CS1", "addFrame", "1,1")
+    s.case(cs + "%GObject|CS1", "setFrameNames", "red, green, blue, Default")
+    frames = s.case(cs + "%GObject|CS1", "getFrames")
+    check("string case frames", all(c in frames for c in ("red", "green", "blue")), frames.replace("\n", " | ")[:160])
+    check("string case compiles", "Errors list = ''" in s.errors(cs))
+
+    print(f"\n{sum(results)}/{len(results)} checks passed")
+    return all(results)
+
+
+if __name__ == "__main__":
+    t0 = time.time()
+    ok = main()
+    print(f"{time.time() - t0:.1f} s")
+    sys.exit(0 if ok else 1)

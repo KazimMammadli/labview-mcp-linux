@@ -1,0 +1,14 @@
+{
+ "ping": true,
+ "newvi": true,
+ "place": true,
+ "wire": true,
+ "setval": true,
+ "getval": true,
+ "delete": true,
+ "analyze": true,
+ "wires": true,
+ "errors": true,
+ "loop": true,
+ "BD": true
+}
