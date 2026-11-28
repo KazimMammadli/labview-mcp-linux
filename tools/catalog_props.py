@@ -9,7 +9,7 @@ from pathlib import Path
 
 from lvmcp import server as s
 
-CACHE = Path("~/.cache/lvmcp-spike/catalog").expanduser()
+CACHE = s.config.CACHE / "catalog"
 
 
 def names(helper: str, target: str) -> list[str]:

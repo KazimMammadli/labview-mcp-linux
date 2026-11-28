@@ -8,7 +8,7 @@ from lvmcp import server as s
 from lvmcp.catalog import STYLES
 
 OUT = Path(s.__file__).with_name("placeable.json")
-SCRATCH = Path("~/.cache/lvmcp-spike/palette_probe").expanduser()
+SCRATCH = s.config.CACHE / "palette_probe"
 
 if __name__ == "__main__":
     SCRATCH.mkdir(parents=True, exist_ok=True)

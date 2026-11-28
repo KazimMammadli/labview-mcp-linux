@@ -17,8 +17,10 @@ from pathlib import Path
 
 from Xlib import X, display, error, protocol
 
+from lvmcp import config
+
 PORT = 6340
-LABVIEW = "/usr/local/bin/labview64"
+LABVIEW = config.LABVIEW_BIN
 DIALOG = "Select a File to Open"
 FIELD_X, FIELD_FROM_BOTTOM = 190, 55  # file name field of the LabVIEW file dialog (it stays at the bottom on resize)
 ESCAPE, BACKSPACE, RETURN = 0xFF1B, 0xFF08, 0xFF0D
@@ -26,7 +28,7 @@ ESCAPE, BACKSPACE, RETURN = 0xFF1B, 0xFF08, 0xFF0D
 _lock = threading.Lock()  # one dialog at a time: parallel tool calls would interleave keystrokes
 # VI name -> path it was opened from, shared by all server processes; tied to Bridge's pid so a restarted
 # LabVIEW starts clean
-STATE = Path.home() / ".cache" / "lvmcp" / "opened.json"
+STATE = config.CACHE / "opened.json"
 
 
 def _load(pid: int) -> dict[str, Path]:
@@ -160,17 +162,20 @@ def _open(d, pid: int, path: Path):
     if w := _window(d, pid, _is_panel(path)):
         return w
     _check_typable(d, str(path))
-    # any VI window, or the Getting Started window ("LabVIEW") of a LabVIEW with no VI open
-    anywin = _window(d, pid, lambda t: t == "LabVIEW" or t.endswith((".vi", "Front Panel", "Block Diagram")))
-    if anywin is None:
-        raise RuntimeError("no Bridge.vi window found to send Ctrl+O to")
-    for attempt in range(2):  # typing into a dialog that is still mapping can drop keys; try once more
+    for attempt in range(3):  # typing into a dialog that is still mapping can drop keys; try again
+        # any VI window (found again each time: helper windows close), or the Getting Started window ("LabVIEW")
+        anywin = _window(d, pid, lambda t: t == "LabVIEW" or t.endswith((".vi", "Front Panel", "Block Diagram")))
+        if anywin is None:
+            raise RuntimeError("no Bridge.vi window found to send Ctrl+O to")
         try:
             w = _open_dialog(d, pid, anywin, path)
             break
         except RuntimeError:
-            if attempt:
+            if attempt == 2:
                 raise
+            time.sleep(1)
+            if w := _window(d, pid, _is_panel(path)):  # it opened late
+                break
     _save(pid, _load(pid) | {path.name: path})
     return w
 

@@ -7,7 +7,9 @@ import json
 import os
 from pathlib import Path
 
-LABVIEW = Path("/usr/local/natinst/LabVIEW-2026-64")
+from lvmcp import config
+
+LABVIEW = config.LABVIEW_DIR
 LIBS = {"vi.lib": "vi", "instr.lib": "vi", "user.lib": "vi", "examples": "example"}
 EXTS = (".vi", ".vim", ".ctl")
 STYLES = json.loads(Path(__file__).with_name("style_codes.json").read_text())  # palette name -> style code

@@ -391,9 +391,6 @@ def test_batch_reports_bad_steps(calls, tmp_path):
 
 def test_create_refuses_types_it_cannot_make(calls, tmp_path):
     p = str(tmp_path / "a.vi")
-    for t in ("cluster(DBL[][], bool)", "cluster(DBL[][], bool)[]"):
-        with pytest.raises(ValueError):
-            server.create(p, t, "1,1", "X")
     with pytest.raises(ValueError):
         server.place(p, "Free Label", "1,1", "X")
     assert calls == []
@@ -495,7 +492,7 @@ def test_create_2d_constant_goes_through_a_typedef(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "_create", lambda *a: done.append(("create", a[3], a[6])))
     monkeypatch.setattr(server, "invoke", lambda t, m, *a: done.append((m, t.split("|")[-1])))
     server.create(str(tmp_path / "a.vi"), "DBL[][]", "1,1", "X")
-    assert done == [("typedef", "TD_DBL_.ctl", "DBL[][]"), ("create", "constant", "X"), ("Replace", "X"),
+    assert done == [("typedef", "TD_DBL__X.ctl", "DBL[][]"), ("create", "constant", "X"), ("Replace", "X"),
                     ("Disconnect From Typedef", "X")]
 
 
@@ -607,10 +604,65 @@ def test_set_prop_refuses_control_vi_type(calls, tmp_path):
 
 def test_note_sets_text_and_position(calls, monkeypatch, tmp_path):
     done = []
-    monkeypatch.setattr(server, "_note_vi", lambda: tmp_path / "Note.vi")
+    monkeypatch.setattr(server, "_new_object_vi", lambda *a: tmp_path / "Note.vi")
     for name in ("open", "_done"):
         monkeypatch.setattr(server, name, lambda *a: None)
     monkeypatch.setattr(server, "set_value", lambda t, v, f: done.append((t.rpartition("|")[2], v)))
     monkeypatch.setattr(server, "_helper", lambda vi, **kw: done.append(kw["target"]))
     server.note(str(tmp_path / "a.vi"), "hi", "30,40")
-    assert done == [("V", "hi"), ("P", "c:(30, 40)"), str(tmp_path / "a.vi")]
+    assert done == [("ST", str(server.STYLES["free label"])), ("V", "hi"), ("P", "c:(30, 40)"), str(tmp_path / "a.vi")]
+
+
+def test_insert_rewires_through_the_node(calls, monkeypatch, tmp_path):
+    done = []
+    line = ('Wire: label:"" broken: 0  UID:9->  x+y(UID:1) [][Function] of Node{ UID:2, Label: A} -->\t'
+            'Y(UID:3) [Y][TopLevelDiagram] of Node{ UID:4, Label: };')
+    monkeypatch.setattr(server, "wires", lambda vi: line)
+    monkeypatch.setattr(server, "terms", lambda vi, label: "Term[0] UID: 1, name='x+y', isSource: 1")
+    monkeypatch.setattr(server, "delete", lambda vi, what, cls: done.append(what))
+    monkeypatch.setattr(server, "wire", lambda vi, labels, t: done.append((labels, t)))
+    server.insert(str(tmp_path / "a.vi"), "A", "Y", "M", "n|1", "n|0")
+    assert done == ["U:9", ("A|M", "n|0|n|1"), ("M|Y", "n|0|c|0")]
+
+
+def test_insert_keeps_the_other_branches(calls, monkeypatch, tmp_path):
+    done = []
+    line = ('Wire: label:"" broken: 0  UID:92->  A(UID:51) [][DigitalNumericConstant] of Node{ UID:52, Label: A} -->\t'
+            'Y1(UID:74) [Y1][TopLevelDiagram] of Node{ UID:3, Label: };\tY2(UID:89) [Y2][TopLevelDiagram] of Node{ UID:3, Label: };')
+    monkeypatch.setattr(server, "wires", lambda vi: line)
+    monkeypatch.setattr(server, "delete", lambda vi, what, cls: done.append(what))
+    monkeypatch.setattr(server, "wire", lambda vi, labels, t: done.append((labels, t)))
+    server.insert(str(tmp_path / "a.vi"), "A", "Y1", "M", "n|1", "n|0")
+    assert done == ["U:92", ("A|M", "c|0|n|1"), ("M|Y1", "n|0|c|0"), ("A|Y2", "c|0|c|0")]
+
+
+def test_to_page_finds_the_uid_and_fills_the_helper(calls, monkeypatch, tmp_path):
+    done = []
+    monkeypatch.setattr(server, "analyze", lambda vi, part="": "1: TabControl [T] UID: 43, POS\n2: String [S] UID: 114, POS")
+    monkeypatch.setattr(server, "_page_move_vi", lambda: tmp_path / "MoveToPage.vi")
+    for name in ("open", "_done"):
+        monkeypatch.setattr(server, name, lambda *a: None)
+    monkeypatch.setattr(server, "set_value", lambda t, v, f: done.append((t.rpartition("|")[2], v)))
+    monkeypatch.setattr(server, "_helper", lambda vi, **kw: done.append(kw["target"]))
+    server.to_page(str(tmp_path / "a.vi"), "S", "T", 1, "30,40")
+    assert done == [("A0", "1"), ("A1", "c:(30, 40)"), ("A2", "0"), ("A3", "114"), f"{tmp_path / 'a.vi'}%Control|T"]
+    with pytest.raises(ValueError):
+        server.to_page(str(tmp_path / "a.vi"), "Nope", "T", 1, "0,0")
+
+
+def test_set_value_opens_a_closed_vi_for_a_control(calls, monkeypatch, tmp_path):
+    opened = []
+    monkeypatch.setattr(server.runner, "state", lambda path: "closed")
+    monkeypatch.setattr(server, "open", lambda vi: opened.append(vi))
+    server.set_value(str(tmp_path / "a.vi") + "%Control|N", "3", "XML")
+    assert opened == [str(tmp_path / "a.vi")]
+
+
+def test_new_class_creates_then_adds_each_member(calls, monkeypatch, tmp_path):
+    done = []
+    for f in ("a.vi", "b.vi"):
+        (tmp_path / f).write_bytes(b"")
+    monkeypatch.setattr(server, "invoke", lambda vi, m, *a, **kw: done.append((Path(vi).name, m)))
+    server.new_class(str(tmp_path / "M.lvclass"), [str(tmp_path / "a.vi"), str(tmp_path / "b.vi")])
+    assert done == [("a.vi", "LabVIEW Class:Create"), ("a.vi", "LabVIEW Class:Open"), ("a.vi", "Save:Instrument"),
+                    ("b.vi", "LabVIEW Class:Open"), ("b.vi", "Save:Instrument")]

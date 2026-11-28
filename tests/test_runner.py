@@ -123,3 +123,20 @@ def test_window_match_with_custom_title():
 def test_window_match_for_library_members():
     ok = runner._is_window(Path("/x/la.vi"))
     assert ok("T.lvlib:la.vi Front Panel") and ok("My Lib.lvlib:la.vi") and not ok("T.lvlib:xla.vi Front Panel")
+
+
+def test_open_retries_the_file_dialog(monkeypatch, tmp_path):
+    tries = []
+    def dialog(d, pid, anywin, path):
+        tries.append(anywin)
+        if len(tries) < 3:
+            raise RuntimeError("front panel did not appear")
+        return "panel"
+    monkeypatch.setattr(runner, "_window", lambda d, pid, ok: None if not ok("LabVIEW") else "any")
+    monkeypatch.setattr(runner, "_open_dialog", dialog)
+    monkeypatch.setattr(runner, "_check_typable", lambda d, t: None)
+    monkeypatch.setattr(runner, "_load", lambda pid: {})
+    monkeypatch.setattr(runner, "_save", lambda pid, m: None)
+    monkeypatch.setattr(runner.time, "sleep", lambda s: None)
+    assert runner._open(None, 1, tmp_path / "a.vi") == "panel"
+    assert len(tries) == 3

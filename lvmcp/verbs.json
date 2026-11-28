@@ -10,5 +10,8 @@
  "wires": true,
  "errors": true,
  "loop": true,
- "BD": true
+ "BD": true,
+ "getNode": true,
+ "connector": true,
+ "case": true
 }

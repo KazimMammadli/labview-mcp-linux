@@ -11,10 +11,10 @@ from pathlib import Path
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from lvmcp import catalog, lv_flat, runner, safety, types
+from lvmcp import catalog, config, lv_flat, runner, safety, types
 from lvmcp.client import send
 
-ALLOWED = [Path("~/Projects"), Path("~/.cache/lvmcp-spike")]
+ALLOWED = [*config.ROOTS, config.CACHE]  # LVMCP_ROOTS, see lvmcp/config.py
 VERBS_FILE = Path(__file__).with_name("verbs.json")
 # palette name -> style code (byName, see vendor/gateway/LICENSE)
 STYLES = {k.lower(): v for k, v in json.loads(Path(__file__).with_name("style_codes.json").read_text()).items()}
@@ -155,8 +155,18 @@ def place(vi_path: str, type: str, location: str, label: str = "") -> str:
     """Place an object. type: palette name (`While Loop`, `Add`, `Wait (ms)`), a library VI name (`Simple Error
     Handler`, see `find`), a subVI path, or `any:<style code>`. location `x,y` or `x,y,w,h` (w,h needed for structures,
     growable nodes and front-panel objects). vi_path may end with `%Class|Label` to place inside a structure, e.g.
-    `a.vi%WhileLoop|L1` or `a.vi%GObject|CS1%Case#|0`."""
-    return _write("place", vi_path, _place_type(type), location, label or "-")
+    `a.vi%WhileLoop|L1` or `a.vi%GObject|CS1%Case#|0`. Decorations (boxes, frames, lines) and panel labels have no
+    label of their own; they are created without one."""
+    ptype = _place_type(type)
+    try:
+        return _write("place", vi_path, ptype, location, label or "-")
+    except RuntimeError as e:  # Gateway labels every new object; objects without a label fail with 1055
+        base, rest = _split(vi_path)
+        if "1055: Property Node in Gateway" not in str(e) or not ptype.startswith("any:") or rest not in ("", "|FP", "|BD"):
+            raise
+        x, y = (int(v) for v in location.split(",")[:2])
+        _new_object(base, "GObject", "Position:Left", "I32", rest == "|FP", int(ptype[4:]), x, y, str(x))
+        return f"place ok type={ptype} at {x},{y} (unlabelled: this kind of object has no label)"
 
 
 def wire(vi_path: str, labels: str, terminals: str) -> str:
@@ -165,6 +175,51 @@ def wire(vi_path: str, labels: str, terminals: str) -> str:
     i = loop iteration terminal, st1 = While Loop stop terminal (dst only, e.g. `c|0|st1|0`).
     A wire crossing a loop border makes an auto-indexed tunnel: set it Regular with `loop`."""
     return _write("wire", vi_path, labels, terminals)
+
+
+END = re.compile(r"(.*?)\(UID:\d+\) \[([^\]]*)\]\[([^\]]*)\] of \w+\{ UID:\d+, Label: ([^}]*)\}")
+
+
+def _wire_list(text: str) -> list[tuple[str, tuple[str, str, str], list[tuple[str, str, str]]]]:
+    """(wire UID, source, sinks) per wire in a `wires` reply; ends are (label, terminal name, class). A panel
+    terminal has its label in brackets and the diagram as owner. A branched wire lists several sinks."""
+    out = []
+    for line in text.splitlines():
+        m = re.match(r"Wire: .*?UID:(\d+)->\s*(.*?)-->(.*)", line)
+        if not m:
+            continue
+        ends = [(label or own, name.strip(), cls) for name, own, cls, label in
+                (e.groups() for e in END.finditer(m.group(2) + "\n" + m.group(3)))]
+        if len(ends) >= 2:
+            out.append((m.group(1), ends[0], ends[1:]))
+    return out
+
+
+def _term(vi_path: str, label: str, name: str, cls: str) -> str:
+    """`kind|idx` of terminal `name` on `label` (class `cls` from a wires line)."""
+    if "Constant" in cls or "Terminal" in cls or cls == "TopLevelDiagram":
+        return "c|0"
+    for m in re.finditer(r"Term\[(\d+)\][^,]*, name='([^']*)'", terms(vi_path, label)):
+        if m.group(2) == name:
+            return f"n|{m.group(1)}"
+    raise ValueError(f"{label} has no terminal {name!r}")
+
+
+def insert(vi_path: str, src: str, dst: str, node: str, node_in: str, node_out: str) -> str:
+    """Put the already placed object `node` into the wire from `src` to `dst` (labels): the wire is replaced by
+    src -> node_in and node_out -> dst (`n|idx` or `c|0`, see terms)."""
+    lines = [w for w in _wire_list(wires(vi_path)) if w[1][0] == src and any(e[0] == dst for e in w[2])]
+    if len(lines) != 1:
+        raise ValueError(f"{len(lines)} wires from {src} to {dst}; need exactly one")
+    uid, (_, src_name, src_cls), sinks = lines[0]
+    src_t = _term(vi_path, src, src_name, src_cls)
+    ends = {label: _term(vi_path, label, name, cls) for label, name, cls in sinks}
+    delete(vi_path, "U:" + uid, "Wire")  # the whole wire, branches included
+    wire(vi_path, f"{src}|{node}", f"{src_t}|{node_in}")
+    wire(vi_path, f"{node}|{dst}", f"{node_out}|{ends.pop(dst)}")
+    for label, t in ends.items():  # the other branches keep their source
+        wire(vi_path, f"{src}|{label}", f"{src_t}|{t}")
+    return f"{node} inserted between {src} and {dst}"
 
 
 def _encode(xml: str, value: str) -> str:
@@ -196,8 +251,11 @@ def _encode(xml: str, value: str) -> str:
 
 def set_value(target: str, value: str, fmt: str = "dec") -> str:
     """Set a constant or control value. target `a.vi%NumericConstant|N` (class without spaces) or `a.vi%Control|SP`
-    for a front-panel control (sets its live value while the VI is open). fmt dec|frc|str|bool|XML, or `expr` for any
-    type: `[1, 2, 3]` (array), `c:(1.5, s:text, b:true)` (cluster), numbers, `s:text`."""
+    for a front-panel control (its live value: the VI is opened first if it is closed, since a closed VI forgets it;
+    save_defaults keeps it). fmt dec|frc|str|bool|XML, or `expr` for any type: `[1, 2, 3]` (array),
+    `c:(1.5, s:text, b:true)` (cluster), numbers, `s:text`."""
+    if "%Control|" in target and runner.state(Path(base := _split(target)[0]).expanduser()) == "closed":
+        open(base)
     if ("%Control|" in target and fmt != "XML") or fmt == "expr":  # written from a getval-shaped XML
         _guard(target)
         return _write("setval", target, _encode(_call("getval", target), value), "XML")
@@ -325,12 +383,14 @@ REPRESENTATION = {0x0B: 0, 0x0A: 1, 0x09: 2, 0x03: 3, 0x02: 4, 0x01: 5, 0x07: 6,
                   0x08: 13}
 
 
-def _check_creatable(td, what: str, top: bool = True) -> None:
-    if td.code == 0x40 and td.info["ndims"] > 1 and not top:
-        raise ValueError("2D+ arrays inside clusters or arrays are not supported; use 1D")
+def _multidim(td) -> bool:
+    return (td.code == 0x40 and td.info["ndims"] > 1) or any(_multidim(c) for c in td.children)
+
+
+def _check_creatable(td, what: str) -> None:
     if td.code in (0x40, 0x50):
         for child in td.children:
-            _check_creatable(child, what, False)
+            _check_creatable(child, what)
     elif td.code not in (0x21, 0x30, 0x32, 0x16, *REPRESENTATION):
         raise ValueError(f"create makes numbers, bool, string and enum elements; not {td.kind()}")
 
@@ -340,6 +400,8 @@ def _create(vi: str, owner: str, td, what: str, x: int, y: int, label: str) -> N
     if td.code == 0x40:
         place(owner, style, f"{x},{y},100,60", label)
         _create(vi, f"{owner}%GObject|{label}", td.children[0], what, 5, 5, label + "_e")
+        if td.info["ndims"] > 1:  # the shell starts with one dimension
+            set_prop(f"{vi}%Control|{label}", "Number Of Dimensions", str(td.info["ndims"]), "I32", cls="Array")
     elif td.code == 0x50:
         place(owner, style, f"{x},{y},160,{10 + 40 * len(td.children)}", label)
         for i, child in enumerate(td.children):
@@ -373,21 +435,19 @@ def create(vi_path: str, type: str, location: str, label: str, what: str = "cons
         raise ValueError(f"what must be one of {sorted(ELEMENT)}")
     x, y = (int(v) for v in location.split(",")[:2])
     if type.endswith(".ctl") and what == "constant":
-        return _typedef_constant(vi_path, str(safety.check_path(type, ALLOWED + [Path("/usr/local/natinst")])), x, y,
+        return _typedef_constant(vi_path, str(safety.check_path(type, ALLOWED + [config.LABVIEW_DIR])), x, y,
                                  label, f"created typedef constant {label}: {Path(type).name}")
     td = types.tree(type)
     _check_creatable(td, what)
-    if what == "constant" and td.code == 0x40 and td.info["ndims"] > 1:  # only a typedef gives a 2D constant
-        ctl = PROPS / f"TD_{re.sub(r'[^A-Za-z0-9]+', '_', type)}.ctl"
-        if not ctl.exists():
-            new_typedef(str(ctl), type, "v")
+    if what == "constant" and _multidim(td):  # only a typedef gives a 2D constant
+        ctl = PROPS / f"TD_{re.sub(r'[^A-Za-z0-9]+', '_', type)}_{re.sub(r'[^A-Za-z0-9]+', '_', label)}.ctl"
+        if not ctl.exists():  # one per label too, so the elements get the usual <label>_e / <label>_0 names
+            new_typedef(str(ctl), type, label)
             _done(ctl)
         _typedef_constant(vi_path, str(ctl), x, y, label)
         invoke(f"{vi_path}%Constant|{label}", "Disconnect From Typedef")
         return f"created constant {label}: {type}"
     _create(vi_path, vi_path + ("|BD" if what == "constant" else "|FP"), td, what, x, y, label)
-    if td.code == 0x40 and td.info["ndims"] > 1:  # the shell starts with one dimension
-        set_prop(f"{vi_path}%Control|{label}", "Number Of Dimensions", str(td.info["ndims"]), "I32", cls="Array")
     if what == "indicator" and td.code in (0x40, 0x50):  # the shell stays a control until told otherwise
         set_prop(f"{vi_path}%Control|{label}", "Indicator", "true", cls="Array" if td.code == 0x40 else "Cluster")
     return f"created {what} {label}: {type}"
@@ -461,7 +521,7 @@ def legend(target: str, names: str) -> str:
 
 
 TPL = VENDOR / "tpl"  # helper VIs per VI Server class: resolver -> To More Specific -> Property Node -> chained one
-PROPS = Path("~/.cache/lvmcp-spike/props").expanduser()
+PROPS = config.CACHE / "props"
 _methods_file = Path(__file__).with_name("methods.json")  # class -> long names (MethodList.vi)
 METHODS = json.loads(_methods_file.read_text()) if _methods_file.exists() else {}
 PROPERTIES = json.loads(Path(__file__).with_name("properties.json").read_text())  # class -> long names (PropList.vi)  # generated property writers, reused per class/property/type
@@ -889,6 +949,63 @@ def move_into(target: str, owner: str, frame: int = 0, x: int = 20, y: int = 20,
     return f"{'copied' if copy else 'moved'} {target.rpartition('|')[2]} into frame {frame} of {owner.rpartition('|')[2]}"
 
 
+def _page_move_vi() -> Path:
+    """A VI that moves the front-panel object with UID A3 onto page A0 of Tab Control `target` at position A1."""
+    vi = PROPS / "MoveToPage.vi"
+    if vi.exists():
+        return vi
+    tmp = vi.with_name("_" + vi.name)
+    t = str(tmp)
+    try:
+        _build_prop_vi("TabControl", "Pages", tmp, read=True)
+        uid = re.search(r"UID:(\d+)->\s*error out\([^;]*Label: PN\}\s*-->\s*error in[^;]*Label: IN\}", wires(t))
+        delete(t, "U:" + uid.group(1), "Wire")  # the error chain now runs through the Move call
+        place(t, str(TRAVERSE), "200,420", "TR")
+        place(t, str(VENDOR / "gateway" / "SelectByUID.vi"), "330,420", "SU")
+        create(t, "string", "100,480", "CN")
+        set_value(t + "%Constant|CN", "GObject", "str")
+        for label, vtype in (("A0", "I32"), ("A1", "cluster(I32, I32)"), ("A2", "U16"), ("A3", "I32")):
+            create(t, vtype, f"100,{520 + 40 * int(label[1])}", label)
+        place(t, "Index Array", "520,400", "IA")
+        place(t, "Invoke Node", "600,420,80,40", "IV")
+        for labels, terms_ in (("RR|TR", "n|1|n|11"), ("CN|TR", "c|0|n|10"), ("A2|TR", "c|0|n|7"),
+                               ("TR|SU", "n|2|n|11"), ("A3|SU", "c|0|n|10"), ("SU|IV", "n|3|n|0"),
+                               ("PN|IA", "n|4|n|0"), ("A0|IA", "c|0|n|2"), ("PN|IV", "n|3|n|2"),
+                               ("IV|IN", "n|3|n|2")):
+            wire(t, labels, terms_)
+        _helper("MethodSetup.vi", target=t + "%GObject|IV", names="Move")
+        ins, _ = _params(t)
+        wire(t, "IA|IV", f"n|1|n|{ins['owner']}")
+        wire(t, "A1|IV", f"c|0|n|{ins['position']}")
+        if "Errors list = ''" not in (e := errors(t)):
+            raise RuntimeError(f"cannot build the page helper: {e}")
+    except Exception:
+        close(t, "discard")
+        tmp.unlink(missing_ok=True)
+        raise
+    tmp.rename(vi)
+    return vi
+
+
+def to_page(vi_path: str, label: str, tab: str, page: int, location: str) -> str:
+    """Move front-panel object `label` onto page `page` (0 = first) of Tab Control `tab`, at `x,y` on that page."""
+    _target_allowed(vi_path)
+    x, y = (int(v) for v in location.split(",")[:2])
+    uid = next((m.group(2) for line in analyze(vi_path, "FP").splitlines()
+                if (m := re.match(r"\d+: \w+ \[(.*)\] UID: (\d+)", line)) and m.group(1) == label), None)
+    if uid is None:
+        raise ValueError(f"no front-panel object labelled {label!r}")
+    vi = _page_move_vi()
+    try:
+        open(str(vi))
+        for name, value in (("A0", str(page)), ("A1", f"c:({x}, {y})"), ("A2", "0"), ("A3", uid)):
+            set_value(f"{vi}%Constant|{name}", value, "expr")
+        _helper(str(vi), target=f"{vi_path}%Control|{tab}")
+    finally:
+        _done(vi)
+    return f"{label} is on page {page} of {tab}"
+
+
 def configure_node(target: str, names: str) -> str:
     """Point a Property Node or Invoke Node in your VI (`a.vi%GObject|PN`) at properties or a method by name:
     `"Value, Visible"` for a Property Node, `"Reinitialize To Default"` for an Invoke Node. The node takes its class
@@ -1007,15 +1124,16 @@ def _by_uid(vi_path: str, uid: int, text: str, panel: bool, cls: str, prop: str 
         _done(vi)
 
 
-def _note_vi() -> Path:
-    """A VI that creates a free label (New VI Object, class Text) on the block diagram of `target` at P, text V."""
-    vi = PROPS / "Note.vi"
+def _new_object_vi(cls: str, prop: str, vtype: str, panel: bool) -> Path:
+    """A VI that creates an object (New VI Object, class `cls`, style ST) on the block diagram or the front panel's
+    pane of `target` at P, then writes V to its `prop`; for objects Gateway cannot place (they have no label)."""
+    vi = PROPS / f"New_{cls}_{re.sub(r'[^A-Za-z0-9]+', '_', prop)}_{'FP' if panel else 'BD'}.vi"
     if vi.exists():
         return vi
     tmp = vi.with_name("_" + vi.name)
     t = str(tmp)
     close(t)
-    tmp.write_bytes(_writer("Text", "Text", "string").read_bytes())
+    tmp.write_bytes(_writer(cls, prop, vtype).read_bytes())
     try:
         w = wires(t)
         for src, dst in (("GObject", "reference"), ("error out", "error in")):  # TM gets the new object instead
@@ -1024,16 +1142,23 @@ def _note_vi() -> Path:
         place(t, "any:8015", "300,420", "NV")  # New VI Object
         place(t, "Property Node", "200,300", "PB")
         wire(t, "RR|PB", "n|1|n|0")
-        configure_node(t + "%GObject|PB", "Block Diagram")
+        configure_node(t + "%GObject|PB", "Front Panel" if panel else "Block Diagram")
+        owner = "PB|NV"
+        if panel:  # panel objects belong to its first pane
+            place(t, "Property Node", "200,360", "PP")
+            wire(t, "PB|PP", "n|4|n|0")
+            configure_node(t + "%GObject|PP", "Panes[]")
+            place(t, "Index Array", "260,360", "IA")
+            wire(t, "PP|IA", "n|4|n|0")
+            owner = "IA|NV"
         create(t, "I32", "200,560", "ST")
-        set_value(t + "%Constant|ST", str(STYLES["free label"]), "expr")
         create(t, "cluster(I32, I32)", "200,620", "P")
-        for labels, terms_ in (("PB|NV", "n|4|n|9"), ("RR|NV", "n|0|n|6"), ("CC|NV", "c|0|n|5"),
-                               ("ST|NV", "c|0|n|8"), ("P|NV", "c|0|n|7"), ("NV|TM", "n|1|n|3"),
-                               ("NV|TM", "n|0|n|4")):
+        for labels, terms_ in ((owner, ("n|1" if panel else "n|4") + "|n|9"), ("RR|NV", "n|0|n|6"),
+                               ("CC|NV", "c|0|n|5"), ("ST|NV", "c|0|n|8"), ("P|NV", "c|0|n|7"),
+                               ("NV|TM", "n|1|n|3"), ("NV|TM", "n|0|n|4")):
             wire(t, labels, terms_)
         if "Errors list = ''" not in (e := errors(t)):
-            raise RuntimeError(f"cannot build the note helper: {e}")
+            raise RuntimeError(f"cannot build the object helper: {e}")
     except Exception:
         close(t, "discard")
         tmp.unlink(missing_ok=True)
@@ -1042,18 +1167,26 @@ def _note_vi() -> Path:
     return vi
 
 
-def note(vi_path: str, text: str, location: str) -> str:
-    """Put a free label (a comment) with `text` on the block diagram of `vi_path` at `x,y`."""
-    _target_allowed(vi_path)
-    x, y = (int(v) for v in location.split(",")[:2])
-    vi = _note_vi()
+def _new_object(vi_path: str, cls: str, prop: str, vtype: str, panel: bool, style: int, x: int, y: int,
+                value: str) -> None:
+    vi = _new_object_vi(cls, prop, vtype, panel)
     try:
         open(str(vi))
-        set_value(f"{vi}%Constant|V", text, "str")
+        set_value(f"{vi}%Constant|ST", str(style), "expr")
+        set_value(f"{vi}%Constant|V", value, "str" if vtype == "string" else "expr")
         set_value(f"{vi}%Constant|P", f"c:({x}, {y})", "expr")
         _helper(str(vi), target=vi_path)
     finally:
         _done(vi)
+
+
+def note(vi_path: str, text: str, location: str, panel: bool = False) -> str:
+    """Put a free label (a comment) with `text` on the block diagram of `vi_path` at `x,y` (panel=True: on the
+    front panel)."""
+    _target_allowed(vi_path)
+    x, y = (int(v) for v in location.split(",")[:2])
+    style = STYLES["label (modern)" if panel else "free label"]
+    _new_object(vi_path, "Text", "Text", "string", panel, style, x, y, text)
     return f"note at {x},{y} in {Path(vi_path).name}"
 
 
@@ -1069,6 +1202,30 @@ def label_object(vi_path: str, uid: int, label: str, panel: bool = False) -> str
             if "1057" not in str(e) or cls == "Constant":  # 1057: not a Node, try a constant
                 raise
     return f"UID {uid} is now labelled {label!r}"
+
+
+def new_class(path: str, files: list[str]) -> str:
+    """Create a LabVIEW class (`.lvclass`) and make the VIs in `files` its member VIs (`Motor.lvclass:Start.vi`).
+    place(vi + "|FP", "/abs/Motor.lvclass", "x,y", "Motor in") then adds a class control to a member VI. The private
+    data stays empty: LabVIEW keeps it read-only to scripting (edit it in the class's Motor.ctl window)."""
+    cls = Path(path).expanduser()
+    if cls.suffix != ".lvclass" or not cls.is_absolute():
+        raise ValueError("path must be an absolute .lvclass path")
+    safety.check_path(str(cls.with_suffix(".vi")), ALLOWED)
+    if cls.exists():
+        raise FileExistsError(f"{cls.name} exists")
+    vis = [str(_vi_file(f)) for f in files]
+    if not vis:
+        raise ValueError("give at least one VI")
+    invoke(vis[0], "LabVIEW Class:Create", {"name": cls.name, "path": str(cls)}, {"name": "string", "path": "path"},
+           cls="App", then=[{"method": "Save:Library", "args": {"Path": str(cls)}, "types": {"Path": "path"}}])
+    for vi in vis:
+        item = {"method": "Add Item", "args": {"Path": vi, "Type": "VI", "Name": Path(vi).name},
+                "types": {"Path": "path", "Type": "string", "Name": "string"}}
+        save = {"method": "Save:Library", "args": {"Path": str(cls)}, "types": {"Path": "path"}, "on": "same"}
+        invoke(vi, "LabVIEW Class:Open", {"path": str(cls)}, {"path": "path"}, cls="App", then=[item, save])
+        invoke(vi, "Save:Instrument")  # the VI file records its owning class
+    return f"created {cls.name} with {len(vis)} member VIs"
 
 
 def new_library(path: str, files: list[str]) -> str:
@@ -1233,7 +1390,7 @@ def raw(verb: str, vi_path: str = "", arg1: str = "", arg2: str = "", arg3: str 
 TOOLS = {ping: "ping", new_vi: "newvi", place: "place", wire: "wire", set_value: "setval",
          get_value: "getval", delete: "delete", analyze: "analyze", wires: "wires",
          errors: "errors", loop: "loop", cleanup: "BD", open: None, run: None, status: None, close: None, save_defaults: None,
-         start_bridge: None, move: None, chart_scale: None, legend: None, set_prop: None, get_prop: None, props: None, invoke: None, methods: None, event_case: None, move_into: None, configure_node: None, restore: None, new_project: None, new_typedef: None, label_object: None, note: None, new_library: None, create: None, find: None, terms: "getNode", connector: "connector", case: "case", guide: None,
+         start_bridge: None, move: None, chart_scale: None, legend: None, set_prop: None, get_prop: None, props: None, invoke: None, methods: None, event_case: None, move_into: None, configure_node: None, restore: None, new_project: None, new_typedef: None, label_object: None, note: None, insert: None, to_page: None, new_class: None, new_library: None, create: None, find: None, terms: "getNode", connector: "connector", case: "case", guide: None,
          batch: None, raw: None}
 
 mcp = MCPServer("lv-mcp", instructions=(
@@ -1260,5 +1417,9 @@ REGISTERED = [fn for fn, verb in TOOLS.items() if verb is None or _implemented.g
 for fn in REGISTERED:
     mcp.tool()(_reasons(fn))
 
-if __name__ == "__main__":
+def main() -> None:
     mcp.run()
+
+
+if __name__ == "__main__":
+    main()

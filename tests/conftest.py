@@ -10,3 +10,4 @@ def no_labview_memory(monkeypatch):
     monkeypatch.setattr(runner, "remember", lambda p: None)
     monkeypatch.setattr(runner, "owner", lambda name: None)
     monkeypatch.setattr(server, "_verified", set())
+    monkeypatch.setattr(runner, "state", lambda path: "idle")

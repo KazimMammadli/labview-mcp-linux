@@ -153,6 +153,17 @@ def parse_td(b, off):
 
 def dec_data(td, b, off):
     c = td.code
+    if c == 0x53:                                        # variant: version, its own types, type index, data, attrs
+        off += 4
+        tds = []
+        n = u32(b, off); off += 4
+        for _ in range(n):
+            t, off = parse_td(b, off)
+            tds.append(t)
+        k = u16(b, off); off += 2
+        idx = u16(b, off); off += 2 * k
+        value, off = dec_data(tds[idx], b, off)
+        return value, off + 4                            # attribute count (variant attributes are not decoded)
     if c in SCALARS:
         nm, ds = SCALARS[c]
         raw = b[off:off + ds]; off += ds
@@ -220,6 +231,8 @@ def dec_data(td, b, off):
 def reshape(flat, dims):
     if len(dims) == 1:
         return flat
+    if dims[0] == 0:
+        return []
     sub = len(flat) // dims[0]
     return [reshape(flat[i * sub:(i + 1) * sub], dims[1:]) for i in range(dims[0])]
 

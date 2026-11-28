@@ -2,7 +2,7 @@
 
 ## Workflow
 1. `ping` (or `start_bridge` if Bridge.vi is not reachable).
-2. `new_vi(path)`: absolute `.vi` path under ~/Projects or ~/.cache/lvmcp-spike.
+2. `new_vi(path)`: absolute `.vi` path under the folders in LVMCP_ROOTS (default ~/Projects).
 3. `place` objects with unique labels; `terms(vi, label)` to see a node's terminals; `wire`.
 4. Check: `wires` must show no `broken: 1`, `errors` must show `Errors list = ''`. Then `cleanup`.
 5. `run(vi, seconds)` then `get_value("vi%Control|<indicator>")`; `set_value` on controls while it runs.
@@ -26,8 +26,8 @@ Use `batch` for long builds: one request, stops at the first failing step.
   diagram); any number type, bool, string, enum.
 - Arrays and clusters (constants, controls, indicators): `create(vi, "DBL[]", "x,y", "Arr")`,
   `create(vi, "cluster(DBL, string)", "x,y", "G", what="control")`, `what="indicator"` for results. Elements get the
-  labels `<label>_e` (array) and `<label>_0`, `<label>_1`, ... (cluster). `T[][]` works at the top level (a 2D constant
-  is made from a cached typedef); nest 1D arrays inside clusters or clusters inside them freely. By hand: place the shell
+  labels `<label>_e` (array) and `<label>_0`, `<label>_1`, ... (cluster). `T[][]` works anywhere, also inside clusters
+  (a 2D constant is made from a cached typedef); nest arrays inside clusters or clusters inside them freely. By hand: place the shell
   (`Array (block diagram constant)`, `Cluster Constant`, `Array (modern)`, `Cluster (modern)`) on `vi|BD` or `vi|FP`,
   then place the element inside with `vi|FP%GObject|<shell label>`.
 - `find` marks the 28 palette objects that cannot be placed by script; `Race Structure` and `Plug-In Control True`
@@ -124,7 +124,7 @@ Always confirm with `terms`. Outputs usually come first:
 - `configure_node(target, names)`: point a Property Node / Invoke Node in your VI at properties / a method (wire
   its reference first, the class comes from that wire).
 - The first call for a class/property/type builds a small helper VI (~7 s, cached in
-  ~/.cache/lvmcp-spike/props); later calls take ~2-3 s.
+  the cache's props folder); later calls take ~2-3 s.
 
 ## Formula Node
 `place(vi, "Formula Node", ...)`, `invoke(f, "Add Input", {"Name": "x", "Position": "0"})`, `"Add Output"` likewise,
@@ -145,8 +145,23 @@ Always confirm with `terms`. Outputs usually come first:
 `create(vi, "/abs/State.ctl", "x,y", "C")` a linked constant. Edit the typedef's control with set_prop/delete on the
 .ctl path (it has no block diagram). Strict typedefs cannot be scripted (LabVIEW ignores Control VI Type writes).
 
+## Classes
+`new_class("/abs/Motor.lvclass", ["/abs/Start.vi"])` makes the VIs member VIs; `place(vi + "|FP",
+"/abs/Motor.lvclass", "x,y", "Motor in")` adds a class control. Private data cannot be scripted.
+
 ## Comments
-`note(vi, "text", "x,y")` puts a free label on the block diagram (`place` cannot make one).
+`note(vi, "text", "x,y")` puts a free label on the block diagram, `panel=True` on the front panel (`place` cannot
+make one).
+
+## Editing existing code
+- Put a node into a wire: place it, then `insert(vi, "Src", "Dst", "Node", "n|<in>", "n|<out>")` (indices from
+  `terms`).
+- Replace an object: `invoke("vi%GObject|X", "Replace", {"path": "/abs/sub.vi"}, {"path": "path"})` or a style.
+- Icon: `invoke(vi, "VI Icon:Set From File", {"imagefile": "/abs/icon.png"}, {"imagefile": "path"})`.
+- Connector pane pattern: `set_prop(vi, "Connector Pane:Reference.Pattern", "4835", "U32")`.
+- Tab Control: `invoke(tab, "Add Page", {"page": "1", "after": "true"}, {"page": "I32", "after": "bool"})`;
+  `place(vi + "|FP%Control|Tab", ...)` puts objects on the first page; `to_page(vi, "Obj", "Tab", 2, "x,y")` moves
+  one to another page.
 
 ## Debugging
 - Breakpoint: `set_prop("vi%GObject|A1", "Breakpoint Status", ...)` (props("Node", "Breakpoint")).
