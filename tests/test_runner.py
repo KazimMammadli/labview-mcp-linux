@@ -113,3 +113,13 @@ def test_opened_registry_survives_restart_but_not_new_bridge(monkeypatch, tmp_pa
     assert runner._load(8) == {}  # a restarted Bridge (new pid) starts clean
     (tmp_path / "opened.json").write_text("garbage")
     assert runner._load(7) == {}
+
+
+def test_window_match_with_custom_title():
+    ok = runner._is_window(Path("/x/ev.vi"))
+    assert ok("My Panel [ev.vi] Front Panel") and ok("ev.vi Front Panel") and not ok("ev2.vi Front Panel")
+
+
+def test_window_match_for_library_members():
+    ok = runner._is_window(Path("/x/la.vi"))
+    assert ok("T.lvlib:la.vi Front Panel") and ok("My Lib.lvlib:la.vi") and not ok("T.lvlib:xla.vi Front Panel")

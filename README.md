@@ -45,11 +45,23 @@ python3 -m venv .venv && .venv/bin/pip install "mcp>=2.3" python-xlib pytest
 | `open(vi_path)` | - | open the VI's front panel in Bridge's LabVIEW without running it (watch edits live) |
 | `save_defaults(vi_path)` | Defaults.vi | make the current control values the saved defaults |
 | `start_bridge()` | - | start LabVIEW with Bridge.vi and run it (or just run it if it is open); no-op when it already listens |
-| `close(vi_path)` | - | abort and close a VI open in LabVIEW (needed before `new_vi` reuses its name) |
-| `create(vi_path, type, location, label, what)` | place | constants, controls or indicators of any type incl. arrays and clusters (`DBL[]`, `cluster(DBL, string)`) |
+| `close(vi_path, unsaved)` | - | abort and close a VI open in LabVIEW; `unsaved` answers the save dialog (`cancel`, `save`, `discard`) |
+| `create(vi_path, type, location, label, what)` | place + set_prop | constants, controls or indicators: any number type, bool, string, path, `enum(a, b)`, arrays (2D+ too) and clusters (`U8`, `DBL[][]`, `cluster(I32, string)[]`); a typedef `.ctl` path gives a linked constant |
+| `set_prop(target, prop, value, type, cls)` / `get_prop(target, prop)` | PropSetup.vi + class templates | write/read any VI Server property by name: `Visible`, `Label.Text`, `Strings[]`, `Representation`, `Formula Expression`, `Value (Signaling)`, VI properties on a bare VI path |
+| `props(cls, query)` / `methods(cls, query)` | - | every property / method name of 38 classes (Control ... IntensityGraph, Knob, Slide, TabControl, ComboBox, RadioButtonsControl, Text, VI) plus `App`, read from LabVIEW |
+| `invoke(target, method, args, types, cls, then)` | MethodSetup.vi | call any VI Server method with arguments and read its outputs: `Add Input` on a Formula Node, `Change to Control`, `Add Frame`, `Print:VI To Text`; `cls="App"` for application methods; `then` chains calls on the returned reference |
+| `new_typedef(path, type, label)` | TypeDef.ctl template | a type definition `.ctl` with one control |
+| `label_object(vi, uid, label, panel)` | LabelByUID | give an unlabelled or duplicate object a label so other tools can address it |
+| `new_library(path, files)` | App methods | create a `.lvlib` and add VIs as members |
+| `note(vi_path, text, location)` | Note helper (New VI Object) | a free label (comment) on the block diagram |
+| `event_case(target, frame, event, control)` | EventBase template | make an Event Structure frame handle an event (`Value Change` of a control, `Timeout`, `Panel Close?`) |
+| `move_into(target, owner, frame, x, y, copy)` | MoveBase template | move or copy a diagram object into a structure frame (Event Structure frames included) |
+| `configure_node(target, names)` | PropSetup / MethodSetup | point your own Property / Invoke Node at properties or a method |
+| `status(vi_path)` / `restore(vi_path)` | - | running / idle / closed; put back the `.bak.vi` |
+| `new_project(path, files)` | - | write a `.lvproj` listing VIs and controls |
 | `move(target, x, y)` | Props.vi | move an existing front-panel or diagram object and save the VI |
-| `chart_scale(target, ymin, ymax, autoscale)` | Chart.vi | a waveform chart's Y range or autoscale |
-| `legend(target, names)` | Legend.vi | plot names and legend rows of a waveform chart |
+| `chart_scale(target, ymin, ymax, autoscale)` | Chart.vi | Y range or autoscale of a chart or graph |
+| `legend(target, names)` | Legend.vi / LegendGraph.vi | plot names and legend rows of a chart or graph |
 | `find(query)` | - | search everything LabVIEW offers: ~1,170 palette objects (marked if they cannot be placed) and ~19k library/example VIs |
 | `terms(vi_path, label)` | getNode | a node's terminals (index, name, direction, wire state), or a VI file's connector pane |
 | `connector(vi_path, label, cell)` | connector | put a control/indicator on a connector-pane cell, so the VI can be called as a subVI |
@@ -67,8 +79,9 @@ with the reason in the text.
 `tools/weather_station.py` (Case Structure with three frames) and `tools/pid_control.py` (PID loop with a simulated
 first-order plant, shift registers, chart) are larger examples built the same way.
 
-`tools/live_check.py` checks the whole toolset against LabVIEW in ~25 s (subVI call, arrays, clusters, string case
-structure, library VI); `tools/probe_palette.py` re-checks which palette objects can be placed.
+`tools/live_check.py` checks the whole toolset against LabVIEW (32 checks, ~3.5 min from an empty helper cache:
+subVI call, arrays, clusters, string case structure, library VI, graphs, typed and 2D controls, enum constants,
+properties, Formula Node, an Event Structure stopped by a signalled Value Change); `tools/probe_palette.py` re-checks which palette objects can be placed.
 
 `tools/demo.py` builds a full example (While Loop, Random Number, Wait 100 ms, indicator, Stop button) and checks
 that it has no broken wires and no errors.
@@ -80,7 +93,8 @@ that it has no broken wires and no errors.
   backup is never overwritten, so it keeps the oldest state.
 - LabVIEW holds one VI per name. If `x.vi` is open from one folder, Gateway would silently edit that VI when asked
   for `x.vi` in another folder and save it over that file. Every call is refused while a same-named VI is open from
-  a different path, or from a path this server did not open; `close` it first. Which VI was opened from where is
+  a different path, or from a path this server did not open, or when LabVIEW reports another file under that name
+  (a subVI loaded by an open caller); `close` it first. Which VI was opened from where is
   kept in `~/.cache/lvmcp/opened.json` (tied to Bridge's pid), so new server sessions know it too.
 - LabVIEW listens on IPv4 only (`0.0.0.0:6340`); on Fedora the `libvirt` zone already rejects it, so the rule above
   for the default zone is enough. Check with `firewall-cmd --get-active-zones` if you add zones.
@@ -100,7 +114,19 @@ that it has no broken wires and no errors.
   stock LabVIEW file dialog.
 - Property writes the Gateway lacks run through helper VIs in vendor/ (Props, Chart, Legend, Defaults): each one
   resolves the target with Gateway's ReferenceResolver, writes the property or calls the method, and saves the VI.
+- `set_prop`, `get_prop` and `invoke` generalise that: `vendor/tpl/<Class>.vi` resolves the target and casts it to a
+  VI Server class; `PropSetup.vi` (Property Node `Set Properties[]`) and `MethodSetup.vi` (Invoke Node
+  `Set Method`) point a copy at the property or method by name, and the copy is cached in
+  `~/.cache/lvmcp-spike/props`. Building the class templates needed LabVIEW's "Show VI Scripting functions,
+  properties and methods" option (Tools > Options > VI Server). `tools/catalog_props.py` regenerates
+  `lvmcp/properties.json` and `methods.json`.
 - Resizing generic controls is impossible through VI Server (Bounds is read-only); set sizes when placing.
+- Free labels: Gateway's `place` fails on them, so `place` refuses them; `note` creates them with New VI Object
+  (block diagram only).
+- 2D+ array constants are made from a cached typedef (`~/.cache/lvmcp-spike/props/TD_*.ctl`) and then disconnected
+  from it; 2D+ arrays inside clusters are refused. Typedefs are plain: LabVIEW ignores a scripted Control VI Type
+  write, so `set_prop` refuses it (make strict typedefs in the Control Editor). Application builds are not covered: LabVIEWCLI needs VI Server TCP enabled.
+- Set `LVMCP_TIMEOUT` (seconds) for Gateway calls longer than 30 s. If Bridge stops, the next call restarts it.
 
 `lvmcp/guide.md` (served by the `guide` tool, and summarized in the server instructions) holds what an AI client needs
 to build VIs without trial and error.

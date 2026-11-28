@@ -40,3 +40,9 @@ def test_array_of_clusters_expression():
 def test_dimension_mismatch_is_an_error():
     with pytest.raises(ValueError, match="dimension"):
         lv_flat.enc_data(types.tree("DBL[]"), lv_flat.parse_expr("[[1,2],[3,4]]"))
+
+
+def test_enum_round_trips_through_the_parser():
+    td = types.tree("enum(Off, Slow, Fast)")
+    assert td.code == 0x16 and td.info["items"] == ["Off", "Slow", "Fast"]
+    assert types.tree("cluster(enum(a, b), DBL)").children[1].code == 0x0A

@@ -225,11 +225,14 @@ def test_mcp_error_carries_reason(calls):
 def test_close_checks_path_and_calls_runner(monkeypatch, tmp_path):
     rec = []
     monkeypatch.setattr(server, "ALLOWED", [tmp_path])
-    monkeypatch.setattr(server.runner, "close", lambda p: rec.append(p) or "ok")
+    monkeypatch.setattr(server.runner, "close", lambda p, unsaved: rec.append((p, unsaved)) or "ok")
     server.close(str(tmp_path / "a.vi"))
-    assert rec == [tmp_path / "a.vi"]
+    server.close(str(tmp_path / "a.vi"), "discard")
+    assert rec == [(tmp_path / "a.vi", "cancel"), (tmp_path / "a.vi", "discard")]
     with pytest.raises(PermissionError):
         server.close("/etc/a.vi")
+    with pytest.raises(ValueError):
+        server.close(str(tmp_path / "a.vi"), "maybe")
 
 
 @pytest.mark.parametrize("types,old,value,new", [
@@ -388,12 +391,24 @@ def test_batch_reports_bad_steps(calls, tmp_path):
 
 def test_create_refuses_types_it_cannot_make(calls, tmp_path):
     p = str(tmp_path / "a.vi")
-    for t in ("path", "U8[]", "SGL", "cluster(I64, DBL)"):
+    for t in ("cluster(DBL[][], bool)", "cluster(DBL[][], bool)[]"):
         with pytest.raises(ValueError):
             server.create(p, t, "1,1", "X")
     with pytest.raises(ValueError):
-        server.create(p, "I32", "1,1", "X", what="control")  # panel numbers are DBL
+        server.place(p, "Free Label", "1,1", "X")
     assert calls == []
+
+
+def test_create_sets_representation_and_enum_items(calls, monkeypatch, tmp_path):
+    p = str(tmp_path / "a.vi")
+    props = []
+    monkeypatch.setattr(server, "set_prop", lambda *a, **k: props.append((a, k)))
+    server.create(p, "U8", "1,1", "N", what="control")
+    server.create(p, "enum(Off, Slow, Fast)", "1,1", "Mode", what="control")
+    server.create(p, "cluster(DBL, string)", "1,1", "G", what="indicator")
+    assert props == [((p + "%Control|N", "Representation", "8", "I32"), {"cls": "Numeric"}),
+                     ((p + "%Control|Mode", "Strings[]", "[Off, Slow, Fast]", "string[]"), {"cls": "Enum"}),
+                     ((p + "%Control|G", "Indicator", "true"), {"cls": "Cluster"})]
 
 
 @pytest.mark.parametrize("arg,names", [
@@ -472,7 +487,130 @@ def test_legend_falls_back_to_graph_helper(calls, monkeypatch, tmp_path):
     assert rec == ["Legend.vi", "LegendGraph.vi"]
 
 
-def test_create_refuses_multidimensional_arrays(calls, tmp_path):
-    with pytest.raises(ValueError, match="1D"):
-        server.create(str(tmp_path / "a.vi"), "DBL[][]", "1,1", "X")
+def test_create_2d_constant_goes_through_a_typedef(monkeypatch, tmp_path):
+    done = []
+    monkeypatch.setattr(server, "PROPS", tmp_path)
+    monkeypatch.setattr(server, "new_typedef", lambda p, t, l: done.append(("typedef", Path(p).name, t)))
+    monkeypatch.setattr(server, "_done", lambda vi: None)
+    monkeypatch.setattr(server, "_create", lambda *a: done.append(("create", a[3], a[6])))
+    monkeypatch.setattr(server, "invoke", lambda t, m, *a: done.append((m, t.split("|")[-1])))
+    server.create(str(tmp_path / "a.vi"), "DBL[][]", "1,1", "X")
+    assert done == [("typedef", "TD_DBL_.ctl", "DBL[][]"), ("create", "constant", "X"), ("Replace", "X"),
+                    ("Disconnect From Typedef", "X")]
+
+
+@pytest.mark.parametrize("value, type", [("true", "bool"), ("2.5", "DBL"), ("-3", "DBL"), ("Speed", "string"),
+                                         ("[1, 2.5]", "DBL[]"), ("[Off, On]", "string[]")])
+def test_set_prop_guesses_value_type(value, type):
+    assert server._value_type(value, "auto") == type
+    assert server._value_type(value, "U32") == "U32"
+
+
+@pytest.mark.parametrize("kind, label, part, cls", [("Digital", "N", "%Control|", "Digital"),
+                                                    ("Enum", "E", "%Control|", "Enum"),
+                                                    ("WaveformChart", "C", "%Control|", "GraphChart"),
+                                                    ("Picture", "P", "%Control|", "Control"),
+                                                    ("WhileLoop", "L1", "%GObject|", "Structure"),
+                                                    ("Function", "A1", "%GObject|", "Node"),
+                                                    ("Wire", "W", "%GObject|", "GObject"),
+                                                    ("DigitalNumericConstant", "K", "%GObject|", "NumericConstant")])
+def test_set_prop_class_from_analyze(monkeypatch, tmp_path, kind, label, part, cls):
+    monkeypatch.setattr(server, "analyze", lambda vi, p="": f"verb=analyze\n3: {kind} [{label}] UID: 9, POS: 1,1")
+    monkeypatch.setattr(server, "TPL", tmp_path)  # no template named after the class itself
+    assert server._class(str(tmp_path / "a.vi") + part + label) == cls
+
+
+def test_set_prop_prefers_exact_class_template(monkeypatch, tmp_path):
+    (tmp_path / "Table.vi").write_text("x")
+    monkeypatch.setattr(server, "TPL", tmp_path)
+    monkeypatch.setattr(server, "analyze", lambda vi, p="": "3: Table [T] UID: 9")
+    assert server._class(str(tmp_path / "a.vi") + "%Control|T") == "Table"
+
+
+def test_set_prop_unknown_label(monkeypatch, tmp_path):
+    monkeypatch.setattr(server, "analyze", lambda vi, p="": "3: Digital [N] UID: 9")
+    with pytest.raises(ValueError, match="no object labelled"):
+        server._class(str(tmp_path / "a.vi") + "%Control|X")
+
+
+def test_set_prop_bare_vi_path_is_the_vi(tmp_path):
+    assert server._class(str(tmp_path / "a.vi")) == "VI"
+
+
+def test_restore_puts_backup_back(calls, monkeypatch, tmp_path):
+    monkeypatch.setattr(server, "close", lambda p: "closed")
+    (tmp_path / "a.vi").write_text("new")
+    (tmp_path / "a.bak.vi").write_text("old")
+    server.restore(str(tmp_path / "a.vi"))
+    assert (tmp_path / "a.vi").read_text() == "old"
+    assert (tmp_path / "a.before-restore.vi").read_text() == "new"
+    assert not (tmp_path / "a.bak.vi").exists()
+
+
+def test_bridge_restarts_once_when_unreachable(monkeypatch):
+    replies = iter(["ERROR: Bridge.vi not reachable on 127.0.0.1:6340 (...)", "ok"])
+    monkeypatch.setattr(server, "send", lambda *a: next(replies))
+    started = []
+    monkeypatch.setattr(server, "start_bridge", lambda: started.append(1))
+    assert server._call("analyze", "x.vi") == "ok" and started == [1]
+
+
+def test_configure_node_refuses_other_objects(monkeypatch, tmp_path):
+    monkeypatch.setattr(server, "analyze", lambda vi, p="": "3: Function [A1] UID: 9")
+    monkeypatch.setattr(server.runner, "conflict", lambda p: None)
+    monkeypatch.setattr(server, "ALLOWED", [tmp_path])
+    with pytest.raises(ValueError, match="not a Property or Invoke"):
+        server.configure_node(str(tmp_path / "a.vi") + "%GObject|A1", "Value")
+
+
+def test_new_project_lists_files_relative_to_the_project(monkeypatch, tmp_path):
+    monkeypatch.setattr(server, "ALLOWED", [tmp_path])
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "a & b.vi").write_text("x")
+    server.new_project(str(tmp_path / "p.lvproj"), [str(tmp_path / "sub" / "a & b.vi")])
+    text = (tmp_path / "p.lvproj").read_text(encoding="utf-8")
+    assert '<Item Name="a &amp; b.vi" Type="VI" URL="../sub/a &amp; b.vi"/>' in text
+    with pytest.raises(FileNotFoundError):
+        server.new_project(str(tmp_path / "p.lvproj"), [str(tmp_path / "missing.vi")])
+
+
+def test_create_2d_panel_array_sets_dimensions(calls, monkeypatch, tmp_path):
+    p = str(tmp_path / "a.vi")
+    props = []
+    monkeypatch.setattr(server, "set_prop", lambda *a, **k: props.append((a, k)))
+    server.create(p, "DBL[][]", "1,1", "M", what="control")
+    assert props == [((p + "%Control|M", "Number Of Dimensions", "2", "I32"), {"cls": "Array"})]
+
+
+def test_new_vi_refuses_ctl(calls, tmp_path):
+    with pytest.raises(ValueError, match="new_typedef"):
+        server.new_vi(str(tmp_path / "t.ctl"))
     assert calls == []
+
+
+def test_guard_refuses_when_labview_returns_another_file(monkeypatch, tmp_path):
+    monkeypatch.setattr(server.runner, "conflict", lambda p: None)
+    (tmp_path / "sub.vi").write_text("x")
+    monkeypatch.setattr(server, "_get_prop", lambda t, prop, cls="auto": 'VI Path = "/elsewhere/sub.vi" (Path)')
+    with pytest.raises(RuntimeError, match="/elsewhere/sub.vi is in LabVIEW's memory"):
+        server._guard(str(tmp_path / "sub.vi"))
+    monkeypatch.setattr(server, "_get_prop", lambda t, prop, cls="auto": f'VI Path = "{t}" (Path)')
+    server._guard(str(tmp_path / "sub.vi"))  # the same file: fine, and checked only once
+    assert tmp_path / "sub.vi" in server._verified
+
+
+def test_set_prop_refuses_control_vi_type(calls, tmp_path):
+    with pytest.raises(ValueError, match="Control Editor"):
+        server.set_prop(str(tmp_path / "T.ctl"), "Control VI Type", "2")
+    assert calls == []
+
+
+def test_note_sets_text_and_position(calls, monkeypatch, tmp_path):
+    done = []
+    monkeypatch.setattr(server, "_note_vi", lambda: tmp_path / "Note.vi")
+    for name in ("open", "_done"):
+        monkeypatch.setattr(server, name, lambda *a: None)
+    monkeypatch.setattr(server, "set_value", lambda t, v, f: done.append((t.rpartition("|")[2], v)))
+    monkeypatch.setattr(server, "_helper", lambda vi, **kw: done.append(kw["target"]))
+    server.note(str(tmp_path / "a.vi"), "hi", "30,40")
+    assert done == [("V", "hi"), ("P", "c:(30, 40)"), str(tmp_path / "a.vi")]

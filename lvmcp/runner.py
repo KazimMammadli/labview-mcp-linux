@@ -9,6 +9,7 @@ verb if LabVIEW runs headless.
 """
 import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -83,7 +84,10 @@ def _title(w) -> str:
 
 def _is_window(path: Path):
     # "<name>" while running, "<name> Front Panel", "<name> Block Diagram", maybe " *" or " on <project>"
-    return lambda t: t == path.name or t.startswith(path.name + " ")
+    # a custom window title shows as "<title> [<name>] ..."; a library member as "<lib>.lvlib:<name> ..."
+    member = re.compile(r"^.+\.(lvlib|lvclass|xctl|lvsc):" + re.escape(path.name) + r"( |$)")
+    return lambda t: (t == path.name or t.startswith(path.name + " ") or f"[{path.name}]" in t
+                      or member.match(t) is not None)
 
 
 def _is_panel(path: Path):
@@ -160,8 +164,21 @@ def _open(d, pid: int, path: Path):
     anywin = _window(d, pid, lambda t: t == "LabVIEW" or t.endswith((".vi", "Front Panel", "Block Diagram")))
     if anywin is None:
         raise RuntimeError("no Bridge.vi window found to send Ctrl+O to")
+    for attempt in range(2):  # typing into a dialog that is still mapping can drop keys; try once more
+        try:
+            w = _open_dialog(d, pid, anywin, path)
+            break
+        except RuntimeError:
+            if attempt:
+                raise
+    _save(pid, _load(pid) | {path.name: path})
+    return w
+
+
+def _open_dialog(d, pid: int, anywin, path: Path):
     _key(d, anywin, ord("o"), X.ControlMask)
     dlg = _wait(d, pid, lambda t: t == DIALOG, "file dialog")
+    time.sleep(0.3)
     try:
         _click(d, dlg, FIELD_X, dlg.get_geometry().height - FIELD_FROM_BOTTOM)
         _key(d, dlg, ord("a"), X.ControlMask)
@@ -169,13 +186,14 @@ def _open(d, pid: int, path: Path):
         for c in str(path):
             _key(d, dlg, _keysym(c))
         _key(d, dlg, RETURN)
-        w = _wait(d, pid, _is_panel(path), f"front panel of {path.name}")
+        return _wait(d, pid, _is_panel(path), f"front panel of {path.name}")
     except Exception:
-        if _window(d, pid, lambda t: t == DIALOG):
-            _key(d, dlg, ESCAPE)  # do not leave the dialog blocking LabVIEW
+        for _ in range(3):  # do not leave the dialog blocking LabVIEW
+            if not (left := _window(d, pid, lambda t: t == DIALOG)):
+                break
+            _key(d, left, ESCAPE)
+            time.sleep(0.5)
         raise
-    _save(pid, _load(pid) | {path.name: path})
-    return w
 
 
 def conflict(path: Path) -> str | None:
@@ -195,6 +213,23 @@ def conflict(path: Path) -> str | None:
         d.close()
 
 
+def remember(path: Path) -> None:
+    """Record that the VI called path.name in Bridge's LabVIEW is the one at `path`."""
+    try:
+        pid = bridge_pid()
+    except Exception:
+        return
+    _save(pid, _load(pid) | {path.name: path})
+
+
+def owner(name: str) -> Path | None:
+    """The path this server used for a VI name in Bridge's LabVIEW, if any."""
+    try:
+        return _load(bridge_pid()).get(name)
+    except Exception:
+        return None
+
+
 def open_vi(path: Path) -> str:
     with _lock:
         d = _display()
@@ -211,7 +246,12 @@ def run(path: Path, seconds: float) -> str:
         try:
             w = _open(d, bridge_pid(), path)
             _key(d, w, ord("r"), X.ControlMask)
-            if seconds <= 0:
+            if seconds <= 0:  # wait for the title to change, so a state() right after sees "running"
+                running = lambda t: _is_window(path)(t) and "Front Panel" not in t and "Block Diagram" not in t
+                for _ in range(20):
+                    if _window(d, bridge_pid(), running):
+                        break
+                    time.sleep(0.1)
                 return f"started {path.name} (still running)"
             time.sleep(seconds)
             _key(d, w, ord("."), X.ControlMask)  # Abort; no effect if the VI already finished
@@ -220,7 +260,35 @@ def run(path: Path, seconds: float) -> str:
             d.close()
 
 
-def close(path: Path) -> str:
+def state(path: Path) -> str:
+    """running, idle (front panel open) or closed, from the window title."""
+    with _lock:
+        d = _display()
+        try:
+            pid = bridge_pid()
+            if _window(d, pid, lambda t: _is_window(path)(t) and "Front Panel" not in t and "Block Diagram" not in t):
+                return "running"
+            return "idle" if _window(d, pid, _is_panel(path)) else "closed"
+        finally:
+            d.close()
+
+
+SAVE_DIALOG = {"save": (57, 97), "discard": (57, 134), "cancel": (57, 168)}  # buttons of the 396x194 dialog
+
+
+def _click_button(d, w, xy) -> None:
+    """Press a dialog button: LabVIEW buttons need the pointer to arrive (motion) before the press."""
+    x, y = xy
+    w.send_event(protocol.event.MotionNotify(time=X.CurrentTime, root=d.screen().root, window=w, same_screen=1,
+                                             child=X.NONE, root_x=0, root_y=0, event_x=x, event_y=y, state=0,
+                                             detail=0), propagate=True)
+    d.sync()
+    time.sleep(0.1)
+    _click(d, w, x, y)
+    time.sleep(1)
+
+
+def close(path: Path, unsaved: str = "cancel") -> str:
     with _lock:
         pid, d = bridge_pid(), _display()
         try:
@@ -235,11 +303,16 @@ def close(path: Path) -> str:
             try:
                 _wait(d, pid, _is_window(path), path.name, seconds=5, gone=True)
             except RuntimeError:
-                raise RuntimeError(f"{path.name} did not close (a save dialog may be waiting in LabVIEW)") from None
-            opened = _load(pid)
-            opened.pop(path.name, None)
-            _save(pid, opened)
-            return f"closed {path.name}"
+                # "Save changes before closing?" blocks LabVIEW (and Bridge) until answered: answer it
+                dialog = _window(d, pid, lambda t: t == "Save changes before closing?")
+                if dialog is None:
+                    raise RuntimeError(f"{path.name} did not close") from None
+                _click_button(d, dialog, SAVE_DIALOG[unsaved])
+                if unsaved == "cancel":
+                    raise RuntimeError(f"{path.name} has unsaved changes (made by hand or values typed in); "
+                                       "close(vi, unsaved='save') keeps them, 'discard' drops them") from None
+                _wait(d, pid, _is_window(path), path.name, seconds=5, gone=True)
+            return f"closed {path.name}"  # stays in the registry: a subVI copy may still be in memory
         finally:
             d.close()
 

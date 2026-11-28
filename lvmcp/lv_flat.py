@@ -181,14 +181,20 @@ def dec_data(td, b, off):
         if b[off:off + 4] != b'PTH0':
             raise ValueError('path magic missing')
         off += 4
-        total = u32(b, off); off += 4
-        off += 4                                          # type
-        nc = u32(b, off); off += 4
-        parts = []
-        for _ in range(nc):
-            ln = b[off]; off += 1
-            parts.append(b[off:off + ln].decode('utf-8', 'replace')); off += ln
-        return '\\'.join(parts), off
+        size = u32(b, off); off += 4
+        end = off + size
+        for head in ('>HH', '>II'):                       # LabVIEW 2026 on Linux: u16 type/count; older: u32
+            ptype, nc = struct.unpack_from(head, b, off)
+            pos, parts = off + struct.calcsize(head), []
+            for _ in range(nc):
+                if pos >= end:
+                    break
+                ln = b[pos]
+                parts.append(b[pos + 1:pos + 1 + ln].decode('utf-8', 'replace')); pos += 1 + ln
+            if pos == end and len(parts) == nc:
+                break
+        sep = '/' if head == '>HH' else '\\'
+        return ('/' if head == '>HH' and ptype == 0 and parts else '') + sep.join(parts), end
     if c == 0x40:                                        # array
         nd = td.info['ndims']
         dims = [u32(b, off + 4 * i) for i in range(nd)]; off += 4 * nd
@@ -206,6 +212,8 @@ def dec_data(td, b, off):
             v, off = dec_data(el, b, off)
             vals.append((el.name or el.kind(), v))
         return vals, off
+    if c == 0x70:                                       # refnum: a 4-byte cookie, only valid inside LabVIEW
+        return 'ref:' + b[off:off + 4].hex(), off + 4
     raise ValueError('decode of %s (code 0x%02X) not supported' % (td.kind(), c))
 
 
@@ -317,6 +325,13 @@ def enc_data(td, val):
             raise ValueError('string expected')
         raw = v.encode('utf-8')
         return struct.pack('>I', len(raw)) + raw
+    if c == 0x32:                                        # path: POSIX text, absolute when it starts with /
+        if kind != 'str':
+            raise ValueError('path expected')
+        parts = [p.encode('utf-8') for p in v.split('/') if p]
+        body = struct.pack('>HH', 0 if v.startswith('/') else 1, len(parts))
+        body += b''.join(bytes([len(p)]) + p for p in parts)
+        return b'PTH0' + struct.pack('>I', len(body)) + body
     if c == 0x40:
         if kind != 'arr':
             raise ValueError('array expected')

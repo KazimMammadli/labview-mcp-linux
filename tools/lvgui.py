@@ -4,10 +4,10 @@ from PIL import Image
 d=display.Display(); root=d.screen().root
 def win(name):
     for c in root.query_tree().children:
-        for cc in c.query_tree().children:
-            try:
+        try:  # windows vanish while we look at them
+            for cc in c.query_tree().children:
                 if (cc.get_wm_name() or '').startswith(name) and cc.get_attributes().map_state==2: return cc
-            except Exception: pass
+        except Exception: pass
 def kc(k): return d.keysym_to_keycode(XK.string_to_keysym(k))
 def _key(w,code,state,press):
     t=protocol.event.KeyPress if press else protocol.event.KeyRelease
@@ -65,7 +65,14 @@ def result_png(w, path):
 
 
 def popups():
-    return {t.id: t for t in root.query_tree().children if t.get_attributes().map_state == 2}
+    out = {}
+    for t in root.query_tree().children:
+        try:  # menus close while we look at them
+            if t.get_attributes().map_state == 2:
+                out[t.id] = t
+        except Exception:
+            pass
+    return out
 
 
 def newpop(before, wait=1.0):

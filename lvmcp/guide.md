@@ -20,11 +20,14 @@ Use `batch` for long builds: one request, stops at the first failing step.
   are relative to that diagram. Front-panel objects placed this way get their terminal inside the structure.
 - Charts: use `Waveform Chart (modern)` (21717). `Waveform Chart` (21010) is a palette category and fails (1061).
 - Growable nodes: the height sets the input count, 8 px per element (`Bundle` at `x,y,20,16` = 2 elements).
-- Constants: `numconst` (I32 unless set with fmt `frc`), `strconst`, `False Constant`/`True Constant`.
+- Constants: `numconst` (I32 unless set with fmt `frc`), `strconst`; a boolean constant is `create(vi, "bool", ...)`
+  then `set_value(..., "true", "expr")`. Typed constants: `create(vi, "U16", ...)`, `create(vi, "enum(Idle, Run)", ...)`.
+- Typed elements: `create(vi, "U8", "x,y", "B", what="control")`, `"SGL"`, `"enum(Idle, Run, Stop)"` (panel and
+  diagram); any number type, bool, string, enum.
 - Arrays and clusters (constants, controls, indicators): `create(vi, "DBL[]", "x,y", "Arr")`,
   `create(vi, "cluster(DBL, string)", "x,y", "G", what="control")`, `what="indicator"` for results. Elements get the
-  labels `<label>_e` (array) and `<label>_0`, `<label>_1`, ... (cluster). Arrays are 1D (`T[][]` is refused);
-  nest them inside clusters or clusters inside them freely. By hand: place the shell
+  labels `<label>_e` (array) and `<label>_0`, `<label>_1`, ... (cluster). `T[][]` works at the top level (a 2D constant
+  is made from a cached typedef); nest 1D arrays inside clusters or clusters inside them freely. By hand: place the shell
   (`Array (block diagram constant)`, `Cluster Constant`, `Array (modern)`, `Cluster (modern)`) on `vi|BD` or `vi|FP`,
   then place the element inside with `vi|FP%GObject|<shell label>`.
 - `find` marks the 28 palette objects that cannot be placed by script; `Race Structure` and `Plug-In Control True`
@@ -96,8 +99,66 @@ Always confirm with `terms`. Outputs usually come first:
 - `save_defaults(vi)` stores the current control values (set with `set_value`) as defaults.
 - These run helper VIs from vendor/ (a few seconds each) and save the target VI, including any unsaved edits made
   to it by hand in LabVIEW.
-- Resizing is not possible: LabVIEW's VI Server has no writable size for generic controls (Bounds is read-only).
-  Give `w,h` when placing.
+- Resizing: generic controls have no writable size (Bounds is read-only); give `w,h` when placing. Some classes
+  have one: String `Size`, Boolean `Button Size`, structures via `invoke(s, "Auto Size")`.
+
+## Properties and methods (any object)
+- `set_prop(target, prop, value)` / `get_prop(target, prop)`: every VI Server property by its long name.
+  `props(cls, query)` lists them for Control, Numeric, Digital, Enum, Ring, String, Boolean, Array, Cluster,
+  GraphChart, GObject, Node, Constant, NumericConstant, EnumConstant, Structure, EventStructure, Formula, VI.
+  The class comes from the object; pass `cls` to override.
+- Sub-properties use `:` (`Position:Left`, `Data Entry Limits:Maximum`); `.` follows a returned object
+  (`Label.Text` renames, `Caption.Text`, `Label.BG Color`).
+- Examples: `Visible false`, `Disabled 2` (I32: 0 enabled, 1 disabled, 2 greyed), `Indicator true` (control ->
+  indicator), `Representation 6` (Extended, Double, Single, Long, Word, Byte, Unsigned Long, Unsigned Word,
+  Unsigned Byte, ... index), `Strings[] [Off, On]` (enum/ring items), `Tip Strip`, `Value (Signaling) true` (fires
+  Value Change events in a running VI), `Formula Expression "y = x*x;"`, `Breakpoint Status`.
+- The VI itself: target is the bare path: `set_prop("a.vi", "VI Description", "...")`,
+  `Front Panel Window:Title`, `Execution:Is Reentrant`.
+- Values: guessed as bool, DBL, string, DBL[] or string[]; give `type` otherwise (`I32`, `U32` for colors,
+  `cluster(I32, I32)`). Colors are 0xRRGGBB numbers.
+- `invoke(target, method, args, types)` calls a method (`methods(cls)` lists them): `invoke(f, "Add Input",
+  {"Name": "x", "Position": "0"})` on a Formula Node, `"Change to Control"` on a constant, `"Create:Local Variable"`
+  on a control, `"Add Frame"` on an Event Structure, `"Reinitialize To Default"`, `"Get Handled Events"`.
+  Input names are matched without spaces; a guessed number type LabVIEW refuses is corrected automatically.
+- `configure_node(target, names)`: point a Property Node / Invoke Node in your VI at properties / a method (wire
+  its reference first, the class comes from that wire).
+- The first call for a class/property/type builds a small helper VI (~7 s, cached in
+  ~/.cache/lvmcp-spike/props); later calls take ~2-3 s.
+
+## Formula Node
+`place(vi, "Formula Node", ...)`, `invoke(f, "Add Input", {"Name": "x", "Position": "0"})`, `"Add Output"` likewise,
+`set_prop(f, "Formula Expression", "y = x*x + 1;")`; `terms(vi, "F1")` then lists x (input) and y (output).
+
+## Event Structure
+1. Inside a While Loop: `place("vi%WhileLoop|L1", "Event Structure", ...)`; frame 0 is Timeout (wire a numconst to
+   the structure's terminal `n|2` for the timeout in ms).
+2. `invoke("vi%GObject|EV", "Add Frame")`, then `event_case("vi%GObject|EV", 1, "Value Change", "vi%Control|Stop")`;
+   VI/app events without control: `event_case(..., 0, "Panel Close?")`.
+3. `place` cannot reach event frames: place at top level, then `move_into(obj, "vi%GObject|EV", frame, x, y)`
+   (`copy=True` copies). Wire from there as usual; output tunnels use the default value in other frames.
+4. Test it: `run(vi, 0)`, `set_prop("vi%Control|Stop", "Value (Signaling)", "true")`, `status(vi)`.
+
+## Type definitions
+`new_typedef("/abs/State.ctl", "enum(Idle, Run, Stop)", "State")` creates the typedef; `place(vi + "|FP",
+"/abs/State.ctl", "x,y", "S")` adds a linked instance (control; its terminal is on the diagram);
+`create(vi, "/abs/State.ctl", "x,y", "C")` a linked constant. Edit the typedef's control with set_prop/delete on the
+.ctl path (it has no block diagram). Strict typedefs cannot be scripted (LabVIEW ignores Control VI Type writes).
+
+## Comments
+`note(vi, "text", "x,y")` puts a free label on the block diagram (`place` cannot make one).
+
+## Debugging
+- Breakpoint: `set_prop("vi%GObject|A1", "Breakpoint Status", ...)` (props("Node", "Breakpoint")).
+- Highlight execution: keep the VI open with its diagram: `open(vi)`, `set_prop(vi, "Block Diagram Window:Open",
+  "true")`, `set_prop(vi, "Execution Highlighting?", "true")`; it is not saved and ends when the VI closes.
+- Stepping and undo are VI methods: `invoke(vi, "Debugging:Step Over")`, `invoke(vi, "Transaction:Undo")`.
+- Documentation: `invoke(vi, "Print:VI To Text", {"Text File Path": "/abs/out.txt"}, {"Text File Path": "path"})`.
+
+## Projects and undo
+- `new_project("/abs/p.lvproj", [vi paths])` writes a project file listing them.
+- `restore(vi)` puts back the `.bak.vi` saved before this server first changed the VI.
+- `status(vi)`: running, idle or closed.
 
 ## Errors
 - 1054: unknown style/class for place. 1055: wrong terminal index or resolver target. 1057: wrong class in resolver.
