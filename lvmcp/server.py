@@ -254,6 +254,8 @@ def set_value(target: str, value: str, fmt: str = "dec") -> str:
     for a front-panel control (its live value: the VI is opened first if it is closed, since a closed VI forgets it;
     save_defaults keeps it). fmt dec|frc|str|bool|XML, or `expr` for any type: `[1, 2, 3]` (array),
     `c:(1.5, s:text, b:true)` (cluster), numbers, `s:text`."""
+    if "%Control|" in target:
+        _ensure_labview()
     if "%Control|" in target and runner.state(Path(base := _split(target)[0]).expanduser()) == "closed":
         open(base)
     if ("%Control|" in target and fmt != "XML") or fmt == "expr":  # written from a getval-shaped XML
@@ -320,7 +322,14 @@ def _vi_file(vi_path: str) -> Path:
 
 def open(vi_path: str) -> str:
     """Open a VI's front panel in Bridge's LabVIEW without running it (to watch edits live)."""
-    return runner.open_vi(_vi_file(vi_path))
+    p = _vi_file(vi_path)
+    _ensure_labview()
+    return runner.open_vi(p)
+
+
+def _ensure_labview() -> None:
+    if not runner.running():
+        start_bridge()
 
 
 def run(vi_path: str, seconds: float = 1.0) -> str:
@@ -343,7 +352,7 @@ def run(vi_path: str, seconds: float = 1.0) -> str:
 def status(vi_path: str) -> str:
     """Whether a VI is running, idle (open, not running) or closed in Bridge's LabVIEW."""
     p = _vi_file(vi_path)
-    return f"{p.name}: {runner.state(p)}"
+    return f"{p.name}: {runner.state(p) if runner.running() else 'closed'}"
 
 
 def close(vi_path: str, unsaved: str = "cancel") -> str:
@@ -352,7 +361,10 @@ def close(vi_path: str, unsaved: str = "cancel") -> str:
     "save" or "discard"."""
     if unsaved not in runner.SAVE_DIALOG:
         raise ValueError(f"unsaved must be one of {sorted(runner.SAVE_DIALOG)}")
-    return runner.close(safety.check_path(vi_path, ALLOWED), unsaved)
+    p = safety.check_path(vi_path, ALLOWED)
+    if not runner.running():
+        return f"{p.name} is not open (LabVIEW is not running)"
+    return runner.close(p, unsaved)
 
 
 def save_defaults(vi_path: str) -> str:

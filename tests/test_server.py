@@ -666,3 +666,19 @@ def test_new_class_creates_then_adds_each_member(calls, monkeypatch, tmp_path):
     server.new_class(str(tmp_path / "M.lvclass"), [str(tmp_path / "a.vi"), str(tmp_path / "b.vi")])
     assert done == [("a.vi", "LabVIEW Class:Create"), ("a.vi", "LabVIEW Class:Open"), ("a.vi", "Save:Instrument"),
                     ("b.vi", "LabVIEW Class:Open"), ("b.vi", "Save:Instrument")]
+
+
+def test_open_starts_labview_when_it_is_down(calls, monkeypatch, tmp_path):
+    started = []
+    (tmp_path / "a.vi").write_bytes(b"")
+    monkeypatch.setattr(server.runner, "running", lambda: bool(started))
+    monkeypatch.setattr(server, "start_bridge", lambda: started.append(1) or "started")
+    monkeypatch.setattr(server.runner, "open_vi", lambda p: f"opened {p.name}")
+    assert server.open(str(tmp_path / "a.vi")) == "opened a.vi" and started == [1]
+
+
+def test_close_and_status_without_labview(calls, monkeypatch, tmp_path):
+    (tmp_path / "a.vi").write_bytes(b"")
+    monkeypatch.setattr(server.runner, "running", lambda: False)
+    assert "not open" in server.close(str(tmp_path / "a.vi"))
+    assert server.status(str(tmp_path / "a.vi")).endswith("closed")

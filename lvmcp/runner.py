@@ -44,6 +44,15 @@ def _save(pid: int, opened: dict[str, Path]) -> None:
     STATE.write_text(json.dumps({"pid": pid, "paths": {k: str(v) for k, v in opened.items()}}))
 
 
+def running() -> bool:
+    """Whether a LabVIEW with Bridge listens."""
+    try:
+        bridge_pid()
+        return True
+    except RuntimeError:
+        return False
+
+
 def bridge_pid(port: int = PORT) -> int:
     sockets = set()
     for line in Path("/proc/net/tcp").read_text().splitlines()[1:]:
