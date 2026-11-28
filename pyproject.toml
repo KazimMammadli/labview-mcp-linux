@@ -1,17 +1,31 @@
 [project]
 name = "lvmcp"
 version = "0.1.0"
+description = "MCP server that builds and edits LabVIEW VIs on Linux through VI Scripting"
+readme = "README.md"
+license = "MIT"
+authors = [{ name = "Kazim Mammadli" }]
+keywords = ["labview", "mcp", "model-context-protocol", "vi-scripting", "national-instruments"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: POSIX :: Linux",
+    "Topic :: Scientific/Engineering",
+]
 requires-python = ">=3.12"
 dependencies = ["mcp>=2.3", "python-xlib"]
 
 [project.optional-dependencies]
 dev = ["pytest", "pillow"]
 
+[project.urls]
+Homepage = "https://github.com/KazimMammadli/labview-mcp-linux"
+Issues = "https://github.com/KazimMammadli/labview-mcp-linux/issues"
+
 [project.scripts]
 lvmcp = "lvmcp.server:main"
 
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]

@@ -2,9 +2,9 @@
 import sys
 from pathlib import Path
 
-from lvmcp import server as s
+from lvmcp import config, server as s
 
-ROOT = Path(__file__).resolve().parents[1] / "demo"
+ROOT = config.CACHE / "examples"
 
 
 def build(p: str) -> str:
@@ -32,7 +32,7 @@ def build(p: str) -> str:
 
 
 if __name__ == "__main__":
-    ROOT.mkdir(exist_ok=True)
+    ROOT.mkdir(parents=True, exist_ok=True)
     (ROOT / "café").mkdir(exist_ok=True)
     results = {p: build(str(p)) for p in (ROOT / "random_loop.vi", ROOT / "café" / "random loop café.vi")}
     for p, r in results.items():

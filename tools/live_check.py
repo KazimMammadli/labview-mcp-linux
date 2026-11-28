@@ -4,9 +4,9 @@ import sys
 import time
 from pathlib import Path
 
-from lvmcp import server as s
+from lvmcp import config, server as s
 
-DIR = Path(__file__).resolve().parents[1] / "demo" / "live_check"
+DIR = config.CACHE / "live_check"
 SUB, MAIN = str(DIR / "times_two.vi"), str(DIR / "caller.vi")
 results = []
 

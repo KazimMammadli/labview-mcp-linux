@@ -1,11 +1,11 @@
 """Build a case-structure example through lvmcp.server: a random temperature (0-40 C) is floored by 15 into
-case 0/1/2 -> COLD / MILD / HOT. Needs Bridge.vi running. Run: .venv/bin/python -m tools.weather_station"""
+case 0/1/2 -> COLD / MILD / HOT. Needs Bridge.vi running. Run: .venv/bin/python -m examples.weather_station"""
 import sys
 from pathlib import Path
 
-from lvmcp import server as s
+from lvmcp import config, server as s
 
-VI = str(Path(__file__).resolve().parents[1] / "demo" / "weather_station.vi")
+VI = str(config.CACHE / "examples" / "weather_station.vi")
 
 
 def build(p: str) -> str:
@@ -59,6 +59,7 @@ def build(p: str) -> str:
 
 
 if __name__ == "__main__":
+    Path(VI).parent.mkdir(parents=True, exist_ok=True)
     r = build(VI)
     print(VI, "->", r)
     sys.exit(r != "ok")

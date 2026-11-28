@@ -1,5 +1,5 @@
 """Build a discrete PID loop with a simulated first-order plant through lvmcp.server. Needs Bridge.vi running.
-Run: .venv/bin/python -m tools.pid_control
+Run: .venv/bin/python -m examples.pid_control
 
   e = SP - PV          I' = I + e*dt         D = (e - e_prev)/dt
   u = clamp(Kp*e + Ki*I' + Kd*D, 0, 100)     plant: PV = PV + (u - PV)*dt/tau   (dt = 0.05 s, tau = 1 s)
@@ -10,9 +10,9 @@ import re
 import sys
 from pathlib import Path
 
-from lvmcp import server as s
+from lvmcp import config, server as s
 
-VI = str(Path(__file__).resolve().parents[1] / "demo" / "pid_control.vi")
+VI = str(config.CACHE / "examples" / "pid_control.vi")
 
 
 def steps(p: str) -> list:
@@ -109,6 +109,7 @@ GAINS = {"SP": "50", "Kp": "2", "Ki": "1", "Kd": "0.05"}
 
 
 if __name__ == "__main__":
+    Path(VI).parent.mkdir(parents=True, exist_ok=True)
     s.close(VI)  # rebuilding needs the name free in LabVIEW
     r = build(VI, verbose=True)
     print(VI, "->", r)
