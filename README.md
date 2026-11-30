@@ -1,7 +1,7 @@
 # labview-mcp-linux
 
 [![CI](https://github.com/KazimMammadli/labview-mcp-linux/actions/workflows/ci.yml/badge.svg)](https://github.com/KazimMammadli/labview-mcp-linux/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 ![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)
 ![LabVIEW 2026](https://img.shields.io/badge/LabVIEW-2026%20(Linux)-yellow.svg)
 
@@ -192,5 +192,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-[MIT](LICENSE). Third-party components in `vendor/gateway/`, `lvmcp/lv_flat.py` and `lvmcp/style_codes.json` are
-under the MIT License (see [`vendor/gateway/LICENSE`](vendor/gateway/LICENSE)).
+Copyright 2026 Kazim Mammadli. Licensed under the [Apache License 2.0](LICENSE) (see [NOTICE](NOTICE)).
+Third-party components in `vendor/gateway/`, `lvmcp/lv_flat.py` and `lvmcp/style_codes.json` are under the MIT License
+(see [`vendor/gateway/LICENSE`](vendor/gateway/LICENSE)).

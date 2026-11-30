@@ -1,0 +1,7 @@
+labview-mcp-linux
+Copyright 2026 Kazim Mammadli (https://github.com/KazimMammadli/labview-mcp-linux)
+
+This product includes software developed by Kazim Mammadli.
+
+Third-party components in vendor/gateway/, lvmcp/lv_flat.py, and lvmcp/style_codes.json
+are provided under the MIT License; see vendor/gateway/LICENSE.

@@ -3,7 +3,7 @@ name = "lvmcp"
 version = "0.1.0"
 description = "MCP server that builds and edits LabVIEW VIs on Linux through VI Scripting"
 readme = "README.md"
-license = "MIT"
+license = "Apache-2.0"
 authors = [{ name = "Kazim Mammadli" }]
 keywords = ["labview", "mcp", "model-context-protocol", "vi-scripting", "national-instruments"]
 classifiers = [
