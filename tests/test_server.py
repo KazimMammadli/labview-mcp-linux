@@ -682,3 +682,25 @@ def test_close_and_status_without_labview(calls, monkeypatch, tmp_path):
     monkeypatch.setattr(server.runner, "running", lambda: False)
     assert "not open" in server.close(str(tmp_path / "a.vi"))
     assert server.status(str(tmp_path / "a.vi")).endswith("closed")
+
+
+def test_helper_stages_into_cache_outside_allowed_roots(monkeypatch, tmp_path):
+    proj, cache = tmp_path / "projects", tmp_path / "cache"
+    proj.mkdir()
+    monkeypatch.setattr(server, "ALLOWED", [proj, cache])
+    monkeypatch.setattr(server, "PROPS", cache / "props")
+    assert not any(server.VENDOR.resolve().is_relative_to(a.resolve()) for a in server.ALLOWED)
+    opened = []
+    monkeypatch.setattr(server.runner, "open_vi", lambda p: opened.append(p) or "opened")
+    monkeypatch.setattr(server.runner, "run", lambda p, s: "ran")
+    monkeypatch.setattr(server, "_call", lambda verb, *a: "<Cluster><Val>1</Val><Val>16432</Val><Val>00000000</Val></Cluster>"
+                        if verb == "getval" else "Errors list = ''" if verb == "errors" else "ok")
+    (proj / "a.vi").write_bytes(b"vi")
+    server.move(str(proj / "a.vi") + "%Control|K", 10, 20)
+    assert opened == [cache / "props" / "Props.vi"] and (cache / "props" / "Props.vi").is_file()
+
+
+def test_packaged_vendor_files_exist():
+    for rel in ("Bridge.vi", "Props.vi", "PropSetup.vi", "gateway/Gateway.vi", "gateway/LICENSE",
+                "tpl/TypeDef.ctl", "tpl/VI.vi", "tpl/read/RVI.vi"):
+        assert (server.VENDOR / rel).is_file(), rel

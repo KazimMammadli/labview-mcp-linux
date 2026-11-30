@@ -97,7 +97,7 @@ Always confirm with `terms`. Outputs usually come first:
 - `legend("vi%Control|Chart", "SP, PV")` names the plots (in Bundle order) and shows one legend row per name; works
   for charts and graphs.
 - `save_defaults(vi)` stores the current control values (set with `set_value`) as defaults.
-- These run helper VIs from vendor/ (a few seconds each) and save the target VI, including any unsaved edits made
+- These run helper VIs from lvmcp/vendor/ (a few seconds each) and save the target VI, including any unsaved edits made
   to it by hand in LabVIEW.
 - Resizing: generic controls have no writable size (Bounds is read-only); give `w,h` when placing. Some classes
   have one: String `Size`, Boolean `Button Size`, structures via `invoke(s, "Auto Size")`.

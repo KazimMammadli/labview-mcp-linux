@@ -1,5 +1,5 @@
 """Write lvmcp/properties.json and lvmcp/methods.json: every property and method of each class template in
-vendor/tpl, read from LabVIEW with vendor/PropList.vi and vendor/MethodList.vi.
+lvmcp/vendor/tpl, read from LabVIEW with lvmcp/vendor/PropList.vi and lvmcp/vendor/MethodList.vi.
 Run: .venv/bin/python -m tools.catalog_props [Class ...]"""
 import json
 import sys
@@ -13,7 +13,10 @@ CACHE = s.config.CACHE / "catalog"
 
 
 def names(helper: str, target: str) -> list[str]:
-    vi = str(s.VENDOR / helper)
+    dst = CACHE / helper
+    if not dst.exists():
+        shutil.copy(s.VENDOR / helper, dst)
+    vi = str(dst)
     s.open(vi)
     s.set_value(vi + "%Control|target", target)
     s.run(vi, 1.5)

@@ -1,13 +1,16 @@
 [project]
-name = "lvmcp"
+name = "labview-mcp-linux"
 version = "0.1.0"
 description = "MCP server that builds and edits LabVIEW VIs on Linux through VI Scripting"
 readme = "README.md"
 license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "lvmcp/vendor/gateway/LICENSE"]
 authors = [{ name = "Kazim Mammadli" }]
-keywords = ["labview", "mcp", "model-context-protocol", "vi-scripting", "national-instruments"]
+keywords = ["labview", "mcp", "model-context-protocol", "vi-scripting", "national-instruments", "linux"]
 classifiers = [
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Operating System :: POSIX :: Linux",
     "Topic :: Scientific/Engineering",
 ]
@@ -15,13 +18,16 @@ requires-python = ">=3.12"
 dependencies = ["mcp>=2.3", "python-xlib"]
 
 [project.optional-dependencies]
-dev = ["pytest", "pillow"]
+dev = ["pytest", "pillow", "build"]
 
 [project.urls]
 Homepage = "https://github.com/KazimMammadli/labview-mcp-linux"
+Repository = "https://github.com/KazimMammadli/labview-mcp-linux"
 Issues = "https://github.com/KazimMammadli/labview-mcp-linux/issues"
+Changelog = "https://github.com/KazimMammadli/labview-mcp-linux/blob/main/CHANGELOG.md"
 
 [project.scripts]
+labview-mcp-linux = "lvmcp.server:main"
 lvmcp = "lvmcp.server:main"
 
 [build-system]
@@ -30,9 +36,23 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 packages = ["lvmcp"]
+include-package-data = false
 
 [tool.setuptools.package-data]
-lvmcp = ["*.json", "*.md"]
+lvmcp = [
+    "*.json",
+    "*.md",
+    "vendor/*.vi",
+    "vendor/gateway/*.vi",
+    "vendor/gateway/LICENSE",
+    "vendor/gateway/LVA/*.vi",
+    "vendor/tpl/*.vi",
+    "vendor/tpl/*.ctl",
+    "vendor/tpl/read/*.vi",
+]
+
+[tool.setuptools.exclude-package-data]
+lvmcp = ["**/*.bak.vi"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

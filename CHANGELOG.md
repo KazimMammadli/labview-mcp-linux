@@ -10,4 +10,4 @@ First release.
 - Type definitions, libraries, LabVIEW classes, projects, icons and connector panes.
 - Safety: write folders, `.bak` copies, same-name VI guard.
 - Configuration through `LVMCP_*` environment variables; `lvmcp` entry point.
-- 148 unit tests and 37 end-to-end checks against LabVIEW 2026 Q3 on Linux.
+- 150 unit tests and 37 end-to-end checks against LabVIEW 2026 Q3 on Linux.

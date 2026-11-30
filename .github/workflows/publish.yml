@@ -1,0 +1,80 @@
+name: Publish
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.21
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install build and test dependencies
+        run: pip install -e ".[dev]"
+
+      - name: Run unit tests and check version sync
+        run: |
+          pytest -q
+          python3 - <<'PY'
+          import json, tomllib
+          py_ver = tomllib.load(open("pyproject.toml", "rb"))["project"]["version"]
+          sv = json.load(open("server.json"))
+          assert py_ver == sv["version"] == sv["packages"][0]["version"], (py_ver, sv["version"])
+          PY
+
+      - name: Build sdist and wheel
+        run: python3 -m build
+
+      - name: Publish package to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+
+      - name: Wait for PyPI index propagation
+        run: |
+          python3 - <<'PY'
+          import json, time, urllib.request
+          ver = json.load(open("server.json"))["version"]
+          url = f"https://pypi.org/pypi/labview-mcp-linux/{ver}/json"
+          for _ in range(24):
+              try:
+                  with urllib.request.urlopen(url, timeout=10) as r:
+                      if r.status == 200:
+                          break
+              except Exception:
+                  pass
+              time.sleep(5)
+          PY
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3.8.1
+
+      - name: Download and verify mcp-publisher
+        run: |
+          set -euo pipefail
+          archive="mcp-publisher_linux_amd64.tar.gz"
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail --location --silent --show-error --output "$archive" "$base_url/$archive"
+          curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$archive"
+          tar xzf "$archive" mcp-publisher
+          rm -f "$archive" "$archive.sigstore.json"
+
+      - name: Publish metadata to Official MCP Registry
+        run: |
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish

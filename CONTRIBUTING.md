@@ -21,6 +21,6 @@ Linux machine with LabVIEW 2026 Q3 or newer:
 - Each tool is a plain function in `lvmcp/server.py` registered in `TOOLS`; its docstring is what the AI client
   reads, so keep it exact and short.
 - New LabVIEW knowledge an AI client needs (terminal orders, value formats, recipes) goes into `lvmcp/guide.md`.
-- Helper VIs are built by code at first use and cached; prefer that over committing new VIs to `vendor/`.
-- VIs in `vendor/` are saved with LabVIEW 2026; do not re-save them with a newer version unless the release notes say
+- Helper VIs are built by code at first use and cached; prefer that over committing new VIs to `lvmcp/vendor/`.
+- VIs in `lvmcp/vendor/` are saved with LabVIEW 2026; do not re-save them with a newer version unless the release notes say
   so.

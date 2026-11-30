@@ -1,0 +1,28 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.KazimMammadli/labview-mcp-linux",
+  "title": "LabVIEW MCP (Linux)",
+  "description": "Build, edit, wire, inspect, and run LabVIEW 2026 VIs on Linux through VI Scripting.",
+  "repository": {
+    "url": "https://github.com/KazimMammadli/labview-mcp-linux",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "labview-mcp-linux",
+      "version": "0.1.0",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "LVMCP_ROOTS",
+          "description": "Colon-separated folders where the server may create and edit VIs (default: ~/Projects)"
+        }
+      ]
+    }
+  ]
+}

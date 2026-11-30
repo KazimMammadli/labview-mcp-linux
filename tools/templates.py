@@ -1,14 +1,14 @@
-"""Build the class templates in vendor/tpl (and their read twins in vendor/tpl/read) that set_prop, get_prop and
+"""Build the class templates in lvmcp/vendor/tpl (and their read twins in lvmcp/vendor/tpl/read) that set_prop, get_prop and
 invoke copy. VI Server cannot set a Class Specifier Constant's class or a Property Node's read/write direction, so
 this drives LabVIEW's menus with X11 events once per class (dev-time only; needs Tools > Options > VI Server >
 "Show VI Scripting functions, properties and methods").
 
   .venv/bin/python -m tools.templates make WaveformChart 56,128 68    # class menu rows below GObject, final row
-  .venv/bin/python -m tools.templates direction write vendor/tpl/WaveformChart.vi
-  .venv/bin/python -m tools.templates direction read vendor/tpl/read/RWaveformChart.vi
+  .venv/bin/python -m tools.templates direction write lvmcp/vendor/tpl/WaveformChart.vi
+  .venv/bin/python -m tools.templates direction read lvmcp/vendor/tpl/read/RWaveformChart.vi
 
 Menu rows are y offsets in each popup menu (about 15 px per row, first row at 8): GObject's submenu (Control 56,
-Node 152, Constant 40), then the class submenus. A new template starts as a copy of vendor/tpl/Chain.vi.
+Node 152, Constant 40), then the class submenus. A new template starts as a copy of lvmcp/vendor/tpl/Chain.vi.
 """
 import re
 import shutil
@@ -63,7 +63,7 @@ def _diagram(vi):
 
 
 def make(name: str, rows: list[int], final: int) -> None:
-    """vendor/tpl/<name>.vi: Chain.vi with its class constant set through the menu path `rows` + `final`."""
+    """lvmcp/vendor/tpl/<name>.vi: Chain.vi with its class constant set through the menu path `rows` + `final`."""
     vi = s.TPL / f"{name}.vi"
     s.close(str(vi))
     shutil.copy(s.TPL / "Chain.vi", vi)

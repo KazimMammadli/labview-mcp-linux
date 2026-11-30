@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Third-party MIT-licensed module (see vendor/gateway/LICENSE); strings use UTF-8 (LabVIEW on Linux).
+# Third-party MIT-licensed module (see lvmcp/vendor/gateway/LICENSE); strings use UTF-8 (LabVIEW on Linux).
 """lv_flat.py - LabVIEW flattened-data / type-descriptor converter.
 
 Decodes and encodes the two strings returned by the Gateway's `getval` verb

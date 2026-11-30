@@ -16,13 +16,14 @@ from lvmcp.client import send
 
 ALLOWED = [*config.ROOTS, config.CACHE]  # LVMCP_ROOTS, see lvmcp/config.py
 VERBS_FILE = Path(__file__).with_name("verbs.json")
-# palette name -> style code (byName, see vendor/gateway/LICENSE)
+# palette name -> style code (byName, see lvmcp/vendor/gateway/LICENSE)
 STYLES = {k.lower(): v for k, v in json.loads(Path(__file__).with_name("style_codes.json").read_text()).items()}
 
 
 WRITE_VERBS = ("newvi", "place", "wire", "delete", "loop", "setval", "connector", "BD", "case")
 GATEWAY_TYPES = ("numctl", "numind", "strctl", "strind", "numconst", "strconst", "add", "multiply")
 GUIDE = Path(__file__).with_name("guide.md")
+VENDOR = Path(__file__).with_name("vendor")
 log = logging.getLogger(__name__)
 
 
@@ -375,8 +376,8 @@ def save_defaults(vi_path: str) -> str:
 
 
 def start_bridge() -> str:
-    """Start LabVIEW with vendor/Bridge.vi and run it (use when tools report that Bridge.vi is not reachable)."""
-    return runner.start_bridge(Path(__file__).resolve().parents[1] / "vendor" / "Bridge.vi")
+    """Start LabVIEW with Bridge.vi and run it (use when tools report that Bridge.vi is not reachable)."""
+    return runner.start_bridge(VENDOR / "Bridge.vi")
 
 
 # element styles per type code, for constants / controls / indicators (numbers on panels are DBL)
@@ -472,12 +473,15 @@ def _typedef_constant(vi_path: str, ctl: str, x: int, y: int, label: str, out: s
     return out
 
 
-VENDOR = Path(__file__).resolve().parents[1] / "vendor"
-
-
 def _helper(name: str, **inputs: str) -> str:
     """Run a vendor helper VI (property writes the Gateway lacks): string controls in, `result` = error text or ""."""
-    vi = VENDOR / name if "/" not in name else Path(name)
+    if "/" not in name:
+        vi = PROPS / name
+        if not vi.exists():
+            PROPS.mkdir(parents=True, exist_ok=True)
+            vi.write_bytes((VENDOR / name).read_bytes())
+    else:
+        vi = Path(name)
     open(str(vi))  # control values only live in an open VI; set them there, then run it
     for control, value in inputs.items():
         set_value(f"{vi}%Control|{control}", value)
@@ -498,7 +502,7 @@ def _done(vi: Path) -> None:
 
 def move(target: str, x: int, y: int) -> str:
     """Move an existing object, e.g. `a.vi%Control|Weather` (front panel) or `a.vi%GObject|L1` (diagram), to x,y and
-    save the VI. Runs vendor/Props.vi in LabVIEW (a few seconds)."""
+    save the VI. Runs Props.vi in LabVIEW (a few seconds)."""
     _target_allowed(target)
     _helper("Props.vi", target=target, x=str(x), y=str(y))
     return f"moved {target.rpartition('|')[2]} to {x},{y}"
@@ -511,7 +515,7 @@ def _target_allowed(target: str) -> None:
 
 def chart_scale(target: str, ymin: float, ymax: float, autoscale: bool = False) -> str:
     """Set a chart's or graph's Y scale (`a.vi%Control|Chart`): fixed ymin..ymax, or autoscale=True for continuous
-    autoscaling. Saves the VI (runs vendor/Chart.vi)."""
+    autoscaling. Saves the VI (runs Chart.vi)."""
     if ymin >= ymax:
         raise ValueError("ymin must be below ymax")
     _target_allowed(target)
@@ -521,7 +525,7 @@ def chart_scale(target: str, ymin: float, ymax: float, autoscale: bool = False) 
 
 def legend(target: str, names: str) -> str:
     """Name the plots of a waveform chart, waveform graph or XY graph and show one legend row per name: names
-    `SP, PV`. Saves the VI (runs vendor/Legend.vi or LegendGraph.vi)."""
+    `SP, PV`. Saves the VI (runs Legend.vi or LegendGraph.vi)."""
     _target_allowed(target)
     try:
         _helper("Legend.vi", target=target, names=names)  # waveform charts

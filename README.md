@@ -35,12 +35,20 @@ on a chart, and stops with a Stop button."*
 
 - Linux with an X11 or XWayland desktop session (`open`/`run`/`close` send key events to LabVIEW windows).
 - LabVIEW 2026 Q3 64-bit or newer with the English user interface (window titles and the file dialog are matched by
-  their English names). The VIs in `vendor/` are saved in LabVIEW 2026, so older versions cannot open them.
+  their English names). The VIs in `lvmcp/vendor/` are saved in LabVIEW 2026, so older versions cannot open them.
 - Python 3.12+.
 
 Tested on LabVIEW 2026 Q3 Community Edition, Fedora 44.
 
 ## Installation
+
+Install from PyPI (or run directly with `uvx`):
+
+```bash
+pip install labview-mcp-linux
+```
+
+Or install from source:
 
 ```bash
 git clone https://github.com/KazimMammadli/labview-mcp-linux.git
@@ -58,7 +66,21 @@ sudo firewall-cmd --reload
 
 ### MCP client configuration
 
-Register the `lvmcp` script from the venv as a stdio server:
+With `uvx` (once published on PyPI):
+
+```json
+{
+  "mcpServers": {
+    "lvmcp": {
+      "command": "uvx",
+      "args": ["labview-mcp-linux"],
+      "env": { "LVMCP_ROOTS": "/home/you/Projects" }
+    }
+  }
+}
+```
+
+Or register the `lvmcp` script from a local virtualenv:
 
 ```json
 {
@@ -71,7 +93,7 @@ Register the `lvmcp` script from the venv as a stdio server:
 }
 ```
 
-The first tool call starts LabVIEW with `vendor/Bridge.vi` if it is not running (or call `start_bridge`).
+The first tool call starts LabVIEW with `Bridge.vi` if it is not running (or call `start_bridge`).
 Check the connection with `.venv/bin/python -c "from lvmcp.client import send; print(send('ping'))"`.
 
 ### Configuration
@@ -151,7 +173,7 @@ Errors come back to the client as tool errors with LabVIEW's reason in the text.
 
 `Bridge.vi` runs inside LabVIEW and serves one request at a time on `127.0.0.1:6340`; `Gateway.vi` executes
 VI Scripting verbs (place, wire, analyze, ...). Everything Gateway lacks runs through small helper VIs: class
-templates in `vendor/tpl` cast an object to a VI Server class, and `PropSetup.vi` / `MethodSetup.vi` point a copy's
+templates in `lvmcp/vendor/tpl` cast an object to a VI Server class, and `PropSetup.vi` / `MethodSetup.vi` point a copy's
 Property or Invoke Node at any property or method by name. These copies are cached per class and property.
 `open`, `run` and `close` drive LabVIEW's own windows with X11 key events, because LabVIEW on Linux has no other
 way to open a VI in a running instance without VI Server TCP.
@@ -185,7 +207,7 @@ way to open a VI in a running instance without VI Server TCP.
 
 - `tools/probe_palette.py` / `tools/probe_panel.py` re-check which palette objects can be placed.
 - `tools/catalog_props.py` regenerates `lvmcp/properties.json` and `methods.json` from LabVIEW.
-- `tools/templates.py` rebuilds class templates in `vendor/tpl`; it drives LabVIEW menus and needs Tools > Options >
+- `tools/templates.py` rebuilds class templates in `lvmcp/vendor/tpl`; it drives LabVIEW menus and needs Tools > Options >
   VI Server > "Show VI Scripting functions, properties and methods".
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -193,5 +215,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 ## License
 
 Copyright 2026 Kazim Mammadli. Licensed under the [Apache License 2.0](LICENSE) (see [NOTICE](NOTICE)).
-Third-party components in `vendor/gateway/`, `lvmcp/lv_flat.py` and `lvmcp/style_codes.json` are under the MIT License
-(see [`vendor/gateway/LICENSE`](vendor/gateway/LICENSE)).
+Third-party components in `lvmcp/vendor/gateway/`, `lvmcp/lv_flat.py` and `lvmcp/style_codes.json` are under the MIT License
+(see [`lvmcp/vendor/gateway/LICENSE`](lvmcp/vendor/gateway/LICENSE)).
+
+<!-- mcp-name: io.github.KazimMammadli/labview-mcp-linux -->
